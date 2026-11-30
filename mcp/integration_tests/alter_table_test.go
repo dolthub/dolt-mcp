@@ -10,10 +10,10 @@ import (
 )
 
 var testAlterTableToolQuery = DialectSQL{
-	db.DialectMySQL:    "ALTER TABLE `people` ADD COLUMN `age` INT NOT NULL;",
-	db.DialectPostgres: `ALTER TABLE "people" ADD COLUMN "age" INT NOT NULL;`,
-	// SQLite requires a default value when adding a NOT NULL column to a
-	// non-empty table.
+	db.DialectMySQL: "ALTER TABLE `people` ADD COLUMN `age` INT NOT NULL;",
+	// PostgreSQL (Doltgres 1.5.1+) and SQLite require a default value when
+	// adding a NOT NULL column to a non-empty table.
+	db.DialectPostgres: `ALTER TABLE "people" ADD COLUMN "age" INT NOT NULL DEFAULT 0;`,
 	db.DialectDoltLite: `ALTER TABLE "people" ADD COLUMN "age" INT NOT NULL DEFAULT 0;`,
 }
 
