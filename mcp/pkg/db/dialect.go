@@ -1,6 +1,13 @@
 package db
 
-import "errors"
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+)
 
 // DialectType represents the type of SQL database dialect.
 type DialectType string
@@ -73,14 +80,74 @@ type Dialect interface {
 	ValidateAlterTableQuery(query string) error
 }
 
-// NewDialect creates a Dialect for the given DialectType.
-func NewDialect(dt DialectType) Dialect {
-	switch dt {
-	case DialectPostgres:
-		return NewPostgresDialect()
-	case DialectDoltLite:
-		return NewDoltLiteDialect()
-	default:
-		return NewMySQLDialect()
+// EmbeddedDialect is implemented by dialects for in-process engines. Rather
+// than dialing a server per transaction, an embedded dialect opens one shared
+// *sql.DB in PrepareDatabase and pins a connection from it per transaction.
+type EmbeddedDialect interface {
+	Dialect
+
+	// OpenDatabase opens and verifies the shared handle for the configured
+	// database.
+	OpenDatabase(c Config) (*sql.DB, error)
+	// PrepareConn runs per-connection setup before a transaction begins.
+	PrepareConn(ctx context.Context, conn *sql.Conn, c Config) error
+}
+
+// ConfigValidator is implemented by dialects whose Config requirements differ
+// from the default host/user/port checks.
+type ConfigValidator interface {
+	ValidateConfig(c Config) error
+}
+
+// DialectFactory constructs a new Dialect instance.
+type DialectFactory func() Dialect
+
+// ErrDialectNotRegistered is returned when a dialect's package was not linked
+// into the binary.
+var ErrDialectNotRegistered = errors.New("dialect not registered")
+
+var (
+	dialectsMu sync.RWMutex
+	dialects   = map[DialectType]DialectFactory{
+		DialectMySQL: func() Dialect { return NewMySQLDialect() },
 	}
+)
+
+// RegisterDialect makes a dialect available to NewDialect. It is intended to
+// be called from the init function of a dialect package, so that a binary
+// only links the drivers and parsers of the dialects it imports. It panics if
+// f is nil or the dialect type is already registered.
+func RegisterDialect(dt DialectType, f DialectFactory) {
+	dialectsMu.Lock()
+	defer dialectsMu.Unlock()
+	if f == nil {
+		panic("db: RegisterDialect factory is nil")
+	}
+	if _, dup := dialects[dt]; dup {
+		panic(fmt.Sprintf("db: RegisterDialect called twice for dialect %q", dt))
+	}
+	dialects[dt] = f
+}
+
+// NewDialect creates a Dialect for the given DialectType. The empty
+// DialectType selects MySQL. Dialects other than MySQL are only available
+// once their package (for example
+// github.com/dolthub/dolt-mcp/mcp/pkg/db/postgres) has been imported.
+func NewDialect(dt DialectType) (Dialect, error) {
+	if dt == "" {
+		dt = DialectMySQL
+	}
+	dialectsMu.RLock()
+	f, ok := dialects[dt]
+	dialectsMu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("%w: %q is not supported by this binary", ErrDialectNotRegistered, dt)
+	}
+	return f(), nil
+}
+
+// EscapeStringLiteral escapes s for use inside a single-quoted SQL string
+// literal.
+func EscapeStringLiteral(s string) string {
+	return strings.ReplaceAll(s, "'", "''")
 }

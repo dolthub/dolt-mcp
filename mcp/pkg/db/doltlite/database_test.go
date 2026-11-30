@@ -1,6 +1,6 @@
 //go:build doltlite
 
-package db
+package doltlite
 
 import (
 	"context"
@@ -8,17 +8,19 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/dolthub/dolt-mcp/mcp/pkg/db"
 )
 
-func newPreparedDoltLiteTestConfig(t *testing.T) Config {
+func newPreparedDoltLiteTestConfig(t *testing.T) db.Config {
 	t.Helper()
-	config := Config{
-		DialectType: DialectDoltLite,
+	config := db.Config{
+		DialectType: db.DialectDoltLite,
 		Path:        t.TempDir() + "/database.db",
-		BusyTimeout: DefaultDoltLiteBusyTimeout,
+		BusyTimeout: DefaultBusyTimeout,
 	}
-	require.NoError(t, PrepareDatabase(&config))
-	t.Cleanup(func() { require.NoError(t, CloseDatabase(config)) })
+	require.NoError(t, db.PrepareDatabase(&config))
+	t.Cleanup(func() { require.NoError(t, db.CloseDatabase(config)) })
 	return config
 }
 
@@ -27,19 +29,19 @@ func TestDoltLiteCanceledTransactionDoesNotBlockNextOperation(t *testing.T) {
 
 	finishers := []struct {
 		name   string
-		finish func(DatabaseTransaction, context.Context) error
+		finish func(db.DatabaseTransaction, context.Context) error
 	}{
-		{name: "rollback", finish: func(tx DatabaseTransaction, ctx context.Context) error {
+		{name: "rollback", finish: func(tx db.DatabaseTransaction, ctx context.Context) error {
 			return tx.Rollback(ctx)
 		}},
-		{name: "commit", finish: func(tx DatabaseTransaction, ctx context.Context) error {
+		{name: "commit", finish: func(tx db.DatabaseTransaction, ctx context.Context) error {
 			return tx.Commit(ctx)
 		}},
 	}
 
 	for _, test := range finishers {
 		t.Run(test.name, func(t *testing.T) {
-			tx, err := NewDatabaseTransaction(context.Background(), config)
+			tx, err := db.NewDatabaseTransaction(context.Background(), config)
 			require.NoError(t, err)
 
 			canceledCtx, cancel := context.WithCancel(context.Background())
@@ -49,7 +51,7 @@ func TestDoltLiteCanceledTransactionDoesNotBlockNextOperation(t *testing.T) {
 				require.ErrorIs(t, finishErr, context.Canceled)
 			}
 
-			next, err := NewDatabaseTransaction(context.Background(), config)
+			next, err := db.NewDatabaseTransaction(context.Background(), config)
 			require.NoError(t, err)
 			require.NoError(t, next.Rollback(context.Background()))
 		})
@@ -59,7 +61,7 @@ func TestDoltLiteCanceledTransactionDoesNotBlockNextOperation(t *testing.T) {
 func TestDoltLiteTransactionsUseIndependentHandles(t *testing.T) {
 	config := newPreparedDoltLiteTestConfig(t)
 
-	first, err := NewDatabaseTransaction(context.Background(), config)
+	first, err := db.NewDatabaseTransaction(context.Background(), config)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if first != nil {
@@ -68,16 +70,16 @@ func TestDoltLiteTransactionsUseIndependentHandles(t *testing.T) {
 	})
 
 	type transactionResult struct {
-		tx  DatabaseTransaction
+		tx  db.DatabaseTransaction
 		err error
 	}
 	secondResult := make(chan transactionResult, 1)
 	go func() {
-		tx, txErr := NewDatabaseTransaction(context.Background(), config)
+		tx, txErr := db.NewDatabaseTransaction(context.Background(), config)
 		secondResult <- transactionResult{tx: tx, err: txErr}
 	}()
 
-	var second DatabaseTransaction
+	var second db.DatabaseTransaction
 	select {
 	case result := <-secondResult:
 		require.NoError(t, result.err)
@@ -94,9 +96,9 @@ func TestDoltLiteBusyTimeout(t *testing.T) {
 	config := newPreparedDoltLiteTestConfig(t)
 	config.BusyTimeout = 1234 * time.Millisecond
 
-	tx, err := NewDatabaseTransaction(context.Background(), config)
+	tx, err := db.NewDatabaseTransaction(context.Background(), config)
 	require.NoError(t, err)
-	result, err := tx.QueryContext(context.Background(), "PRAGMA busy_timeout;", ResultFormatCSV)
+	result, err := tx.QueryContext(context.Background(), "PRAGMA busy_timeout;", db.ResultFormatCSV)
 	require.NoError(t, err)
 	require.Equal(t, "timeout\n1234\n", result)
 	require.NoError(t, tx.Rollback(context.Background()))
@@ -106,16 +108,16 @@ func TestDoltLiteCoordinatesConcurrentWriters(t *testing.T) {
 	config := newPreparedDoltLiteTestConfig(t)
 	ctx := context.Background()
 
-	setup, err := NewDatabaseTransaction(ctx, config)
+	setup, err := db.NewDatabaseTransaction(ctx, config)
 	require.NoError(t, err)
 	require.NoError(t, setup.ExecContext(ctx, "CREATE TABLE concurrent_writes (id INTEGER PRIMARY KEY);"))
 	require.NoError(t, setup.Commit(ctx))
 
-	first, err := NewDatabaseTransaction(ctx, config)
+	first, err := db.NewDatabaseTransaction(ctx, config)
 	require.NoError(t, err)
 	require.NoError(t, first.ExecContext(ctx, "INSERT INTO concurrent_writes VALUES (1);"))
 
-	second, err := NewDatabaseTransaction(ctx, config)
+	second, err := db.NewDatabaseTransaction(ctx, config)
 	require.NoError(t, err)
 	secondWrite := make(chan error, 1)
 	secondStarted := make(chan struct{})
@@ -145,9 +147,9 @@ func TestDoltLiteCoordinatesConcurrentWriters(t *testing.T) {
 	require.NoError(t, secondErr)
 	require.NoError(t, second.Commit(ctx))
 
-	verify, err := NewDatabaseTransaction(ctx, config)
+	verify, err := db.NewDatabaseTransaction(ctx, config)
 	require.NoError(t, err)
-	result, err := verify.QueryContext(ctx, "SELECT count(*) AS count FROM concurrent_writes;", ResultFormatCSV)
+	result, err := verify.QueryContext(ctx, "SELECT count(*) AS count FROM concurrent_writes;", db.ResultFormatCSV)
 	require.NoError(t, err)
 	require.Equal(t, "count\n2\n", result)
 	require.NoError(t, verify.Rollback(ctx))

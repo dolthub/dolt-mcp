@@ -1,23 +1,32 @@
-package db
+// Package postgres provides the DoltgreSQL (PostgreSQL-compatible) dialect.
+// Importing it registers db.DialectPostgres with the db package and links the
+// pgx driver and PostgreSQL parser into the binary.
+package postgres
 
 import (
 	"fmt"
 	"strings"
+
+	"github.com/dolthub/dolt-mcp/mcp/pkg/db"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	pganalyze "github.com/pganalyze/pg_query_go/v6"
 	pg_query "github.com/wasilibs/go-pgquery"
 )
 
-// PostgresDialect implements Dialect for PostgreSQL-compatible DoltgreSQL servers.
-type PostgresDialect struct {
+func init() {
+	db.RegisterDialect(db.DialectPostgres, func() db.Dialect { return NewDialect() })
+}
+
+// Dialect implements db.Dialect for PostgreSQL-compatible DoltgreSQL servers.
+type Dialect struct {
 	unsupportedTools map[string]bool
 }
 
-var _ Dialect = &PostgresDialect{}
+var _ db.Dialect = &Dialect{}
 
-func NewPostgresDialect() *PostgresDialect {
-	return &PostgresDialect{
+func NewDialect() *Dialect {
+	return &Dialect{
 		unsupportedTools: map[string]bool{
 			"add_dolt_test":    true,
 			"remove_dolt_test": true,
@@ -28,15 +37,15 @@ func NewPostgresDialect() *PostgresDialect {
 	}
 }
 
-func (d *PostgresDialect) SupportsTool(toolName string) bool {
+func (d *Dialect) SupportsTool(toolName string) bool {
 	return !d.unsupportedTools[toolName]
 }
 
-func (d *PostgresDialect) DriverName() string {
+func (d *Dialect) DriverName() string {
 	return "pgx"
 }
 
-func (d *PostgresDialect) FormatDSN(c Config) string {
+func (d *Dialect) FormatDSN(c db.Config) string {
 	if c.DSN != "" {
 		return c.DSN
 	}
@@ -67,7 +76,7 @@ func (d *PostgresDialect) FormatDSN(c Config) string {
 	return dsn
 }
 
-func (d *PostgresDialect) mapTLSToSSLMode(tls, tlsCAFile string) string {
+func (d *Dialect) mapTLSToSSLMode(tls, tlsCAFile string) string {
 	switch tls {
 	case "true":
 		if tlsCAFile != "" {
@@ -85,56 +94,56 @@ func (d *PostgresDialect) mapTLSToSSLMode(tls, tlsCAFile string) string {
 	}
 }
 
-func (d *PostgresDialect) ConfigureTLS(_ *Config) error {
+func (d *Dialect) ConfigureTLS(_ *db.Config) error {
 	// PostgreSQL handles TLS via sslmode DSN parameter, configured in FormatDSN.
 	return nil
 }
 
-func (d *PostgresDialect) QuoteIdentifier(name string) string {
+func (d *Dialect) QuoteIdentifier(name string) string {
 	return fmt.Sprintf(`"%s"`, strings.ReplaceAll(name, `"`, `""`))
 }
 
-func (d *PostgresDialect) CallProcedure(proc DoltProcedure, args ...string) string {
+func (d *Dialect) CallProcedure(proc db.DoltProcedure, args ...string) string {
 	pgName := strings.ToLower(string(proc))
 	quotedArgs := make([]string, len(args))
 	for i, arg := range args {
-		quotedArgs[i] = fmt.Sprintf("'%s'", escapeStringLiteral(arg))
+		quotedArgs[i] = fmt.Sprintf("'%s'", db.EscapeStringLiteral(arg))
 	}
 	return fmt.Sprintf("SELECT %s(%s);", pgName, strings.Join(quotedArgs, ", "))
 }
 
-func (d *PostgresDialect) UseDatabase(database string) string {
+func (d *Dialect) UseDatabase(database string) string {
 	return fmt.Sprintf("USE %s;", d.QuoteIdentifier(database))
 }
 
-func (d *PostgresDialect) ShowTablesQuery() string {
+func (d *Dialect) ShowTablesQuery() string {
 	return "SHOW TABLES;"
 }
 
-func (d *PostgresDialect) ShowCreateTableQuery(table string) string {
+func (d *Dialect) ShowCreateTableQuery(table string) string {
 	return fmt.Sprintf("SHOW CREATE TABLE %s;", d.QuoteIdentifier(table))
 }
 
-func (d *PostgresDialect) DescribeTableQuery(table string) string {
+func (d *Dialect) DescribeTableQuery(table string) string {
 	return fmt.Sprintf("DESCRIBE %s;", d.QuoteIdentifier(table))
 }
 
-func (d *PostgresDialect) HashOfFunction(ref string) string {
+func (d *Dialect) HashOfFunction(ref string) string {
 	return fmt.Sprintf("HASHOF('%s')", strings.ReplaceAll(ref, "'", "''"))
 }
 
-func (d *PostgresDialect) ListTableDiffChangesQuery(table, fromExpr, toExpr string) string {
+func (d *Dialect) ListTableDiffChangesQuery(table, fromExpr, toExpr string) string {
 	diffTable := d.QuoteIdentifier("dolt_diff_" + table)
 	return fmt.Sprintf("SELECT * FROM %s WHERE from_commit = %s AND to_commit = %s;", diffTable, fromExpr, toExpr)
 }
 
 // SQL validation using the PostgreSQL parser.
 
-func (d *PostgresDialect) parseSQLQuery(query string) (*pganalyze.ParseResult, error) {
+func (d *Dialect) parseSQLQuery(query string) (*pganalyze.ParseResult, error) {
 	return pg_query.Parse(query)
 }
 
-func (d *PostgresDialect) isReadOnlyStatement(result *pganalyze.ParseResult) bool {
+func (d *Dialect) isReadOnlyStatement(result *pganalyze.ParseResult) bool {
 	if len(result.Stmts) == 0 {
 		return false
 	}
@@ -144,7 +153,7 @@ func (d *PostgresDialect) isReadOnlyStatement(result *pganalyze.ParseResult) boo
 		node.GetExplainStmt() != nil
 }
 
-func (d *PostgresDialect) ValidateReadQuery(query string) error {
+func (d *Dialect) ValidateReadQuery(query string) error {
 	result, err := d.parseSQLQuery(query)
 	if err != nil {
 		return err
@@ -152,21 +161,21 @@ func (d *PostgresDialect) ValidateReadQuery(query string) error {
 	if d.isReadOnlyStatement(result) {
 		return nil
 	}
-	return ErrInvalidSQLReadQuery
+	return db.ErrInvalidSQLReadQuery
 }
 
-func (d *PostgresDialect) ValidateWriteQuery(query string) error {
+func (d *Dialect) ValidateWriteQuery(query string) error {
 	result, err := d.parseSQLQuery(query)
 	if err != nil {
 		return err
 	}
 	if d.isReadOnlyStatement(result) {
-		return ErrInvalidSQLWriteQuery
+		return db.ErrInvalidSQLWriteQuery
 	}
 	return nil
 }
 
-func (d *PostgresDialect) ValidateCreateTableQuery(query string) error {
+func (d *Dialect) ValidateCreateTableQuery(query string) error {
 	result, err := d.parseSQLQuery(query)
 	if err != nil {
 		return err
@@ -174,10 +183,10 @@ func (d *PostgresDialect) ValidateCreateTableQuery(query string) error {
 	if len(result.Stmts) > 0 && result.Stmts[0].Stmt.GetCreateStmt() != nil {
 		return nil
 	}
-	return ErrInvalidCreateTableSQLQuery
+	return db.ErrInvalidCreateTableSQLQuery
 }
 
-func (d *PostgresDialect) ValidateAlterTableQuery(query string) error {
+func (d *Dialect) ValidateAlterTableQuery(query string) error {
 	result, err := d.parseSQLQuery(query)
 	if err != nil {
 		return err
@@ -185,5 +194,5 @@ func (d *PostgresDialect) ValidateAlterTableQuery(query string) error {
 	if len(result.Stmts) > 0 && result.Stmts[0].Stmt.GetAlterTableStmt() != nil {
 		return nil
 	}
-	return ErrInvalidAlterTableSQLQuery
+	return db.ErrInvalidAlterTableSQLQuery
 }

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"errors"
 	"time"
 )
@@ -10,11 +11,6 @@ var ErrNoUserDefined = errors.New("no user defined")
 var ErrNoDatabaseNameDefined = errors.New("no database name defined")
 var ErrNoPortDefined = errors.New("no port defined")
 var ErrNoDatabaseFileDefined = errors.New("no database file defined")
-var ErrInvalidDoltLiteBusyTimeout = errors.New("DoltLite busy timeout must be between 0 and 2147483647 milliseconds")
-
-const DefaultDoltLiteBusyTimeout = 5 * time.Second
-
-const maxDoltLiteBusyTimeout = time.Duration(1<<31-1) * time.Millisecond
 
 type Config struct {
 	DSN             string      `yaml:"dsn" json:"dsn"`
@@ -29,25 +25,27 @@ type Config struct {
 	TLSCAFile       string      `yaml:"tls_ca_file" json:"tls_ca_file"`
 	DialectType     DialectType `yaml:"dialect_type" json:"dialect_type"`
 
+	// Embedded dialect settings.
 	Path        string        `yaml:"path" json:"path"`
 	CommitName  string        `yaml:"commit_name" json:"commit_name"`
 	CommitEmail string        `yaml:"commit_email" json:"commit_email"`
 	BusyTimeout time.Duration `yaml:"busy_timeout" json:"busy_timeout"`
 
-	doltLiteDatabase *doltLiteDatabase
+	// embeddedDB is the shared handle opened by PrepareDatabase for
+	// EmbeddedDialect dialects.
+	embeddedDB *sql.DB
 }
 
+// Validate checks that the Config has what its dialect needs to connect.
 func (c *Config) Validate() error {
-	if c.DialectType == DialectDoltLite && (c.BusyTimeout < 0 || (c.BusyTimeout > 0 && c.BusyTimeout < time.Millisecond) || c.BusyTimeout > maxDoltLiteBusyTimeout) {
-		return ErrInvalidDoltLiteBusyTimeout
+	dialect, err := NewDialect(c.DialectType)
+	if err != nil {
+		return err
+	}
+	if v, ok := dialect.(ConfigValidator); ok {
+		return v.ValidateConfig(*c)
 	}
 	if c.DSN != "" {
-		return nil
-	}
-	if c.DialectType == DialectDoltLite {
-		if c.Path == "" {
-			return ErrNoDatabaseFileDefined
-		}
 		return nil
 	}
 	if c.Host == "" {

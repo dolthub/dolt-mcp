@@ -63,6 +63,10 @@ func NewMCPHTTPServer(logger *zap.Logger, config db.Config, port int, jwkClaimsM
 		}
 	}
 
+	dialect, err := db.NewDialect(config.DialectType)
+	if err != nil {
+		return nil, err
+	}
 	if err := db.PrepareDatabase(&config); err != nil {
 		return nil, fmt.Errorf("failed to prepare database: %w", err)
 	}
@@ -71,7 +75,7 @@ func NewMCPHTTPServer(logger *zap.Logger, config db.Config, port int, jwkClaimsM
 		logger:    logger,
 		mcp:       mcp,
 		dbConfig:  config,
-		dialect:   db.NewDialect(config.DialectType),
+		dialect:   dialect,
 		port:      port,
 		handler:   handler,
 		tlsConfig: tlsConfig,

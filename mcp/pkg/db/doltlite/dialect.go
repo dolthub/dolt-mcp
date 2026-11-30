@@ -1,22 +1,48 @@
-package db
+// Package doltlite provides the embedded DoltLite (SQLite-compatible) dialect.
+// Importing it registers db.DialectDoltLite with the db package. Opening a
+// database additionally requires building with -tags "doltlite libsqlite3"
+// and linking against libdoltlite; without the tag, the dialect's SQL
+// generation and validation still work, but OpenDatabase returns
+// ErrNotSupported.
+package doltlite
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
+
+	"github.com/dolthub/dolt-mcp/mcp/pkg/db"
 )
 
-const doltLiteDriverName = "doltlite"
+const driverName = "doltlite"
 
-// DoltLiteDialect implements Dialect for embedded DoltLite databases.
-type DoltLiteDialect struct {
+// DefaultBusyTimeout is the default time DoltLite waits for a conflicting lock.
+const DefaultBusyTimeout = 5 * time.Second
+
+const maxBusyTimeout = time.Duration(1<<31-1) * time.Millisecond
+
+var ErrInvalidBusyTimeout = errors.New("DoltLite busy timeout must be between 0 and 2147483647 milliseconds")
+
+func init() {
+	db.RegisterDialect(db.DialectDoltLite, func() db.Dialect { return NewDialect() })
+}
+
+// Dialect implements db.EmbeddedDialect for embedded DoltLite databases.
+type Dialect struct {
 	unsupportedTools map[string]bool
 }
 
-var _ Dialect = &DoltLiteDialect{}
+var (
+	_ db.EmbeddedDialect = &Dialect{}
+	_ db.ConfigValidator = &Dialect{}
+)
 
-func NewDoltLiteDialect() *DoltLiteDialect {
-	return &DoltLiteDialect{
+func NewDialect() *Dialect {
+	return &Dialect{
 		unsupportedTools: map[string]bool{
 			"list_databases":   true,
 			"create_database":  true,
@@ -28,92 +54,152 @@ func NewDoltLiteDialect() *DoltLiteDialect {
 	}
 }
 
-func (d *DoltLiteDialect) SupportsTool(toolName string) bool {
+func (d *Dialect) SupportsTool(toolName string) bool {
 	return !d.unsupportedTools[toolName]
 }
 
-func (d *DoltLiteDialect) DriverName() string {
-	return doltLiteDriverName
+func (d *Dialect) DriverName() string {
+	return driverName
 }
 
-func (d *DoltLiteDialect) FormatDSN(c Config) string {
+func (d *Dialect) FormatDSN(c db.Config) string {
 	if c.DSN != "" {
 		return c.DSN
 	}
 	return c.Path
 }
 
-func (d *DoltLiteDialect) ConfigureTLS(_ *Config) error {
+func (d *Dialect) ConfigureTLS(_ *db.Config) error {
 	return nil
 }
 
-func (d *DoltLiteDialect) QuoteIdentifier(name string) string {
+// ValidateConfig requires a database file (or raw DSN) instead of a server
+// address, and checks the busy timeout fits SQLite's millisecond int.
+func (d *Dialect) ValidateConfig(c db.Config) error {
+	if c.BusyTimeout < 0 || (c.BusyTimeout > 0 && c.BusyTimeout < time.Millisecond) || c.BusyTimeout > maxBusyTimeout {
+		return ErrInvalidBusyTimeout
+	}
+	if c.DSN == "" && c.Path == "" {
+		return db.ErrNoDatabaseFileDefined
+	}
+	return nil
+}
+
+// OpenDatabase opens the DoltLite database file and verifies that the linked
+// SQLite library is DoltLite.
+func (d *Dialect) OpenDatabase(c db.Config) (*sql.DB, error) {
+	dsn := d.FormatDSN(c)
+
+	if err := registerDriver(); err != nil {
+		return nil, err
+	}
+
+	sqlDB, err := sql.Open(driverName, dsn)
+	if err != nil {
+		return nil, err
+	}
+	sqlDB.SetMaxIdleConns(0)
+
+	if err := sqlDB.Ping(); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("failed to open DoltLite database %s (the file may have been written by an incompatible DoltLite version): %w", dsn, err)
+	}
+
+	var engine string
+	if err := sqlDB.QueryRow("SELECT doltlite_engine();").Scan(&engine); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("failed to verify DoltLite engine (is the binary linked against libdoltlite?): %w", err)
+	}
+	if engine != "prolly" {
+		sqlDB.Close()
+		return nil, fmt.Errorf("unexpected DoltLite storage engine %q, expected \"prolly\"", engine)
+	}
+
+	return sqlDB, nil
+}
+
+// PrepareConn applies the busy timeout and commit author to a pinned
+// connection.
+func (d *Dialect) PrepareConn(ctx context.Context, conn *sql.Conn, c db.Config) error {
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d;", c.BusyTimeout.Milliseconds())); err != nil {
+		return err
+	}
+	if c.CommitName != "" {
+		if _, err := conn.ExecContext(ctx, "SELECT dolt_config('user.name', ?);", c.CommitName); err != nil {
+			return fmt.Errorf("failed to configure DoltLite commit author name: %w", err)
+		}
+	}
+	if c.CommitEmail != "" {
+		if _, err := conn.ExecContext(ctx, "SELECT dolt_config('user.email', ?);", c.CommitEmail); err != nil {
+			return fmt.Errorf("failed to configure DoltLite commit author email: %w", err)
+		}
+	}
+	return nil
+}
+
+func (d *Dialect) QuoteIdentifier(name string) string {
 	return fmt.Sprintf(`"%s"`, strings.ReplaceAll(name, `"`, `""`))
 }
 
-func escapeStringLiteral(s string) string {
-	return strings.ReplaceAll(s, "'", "''")
-}
-
-func (d *DoltLiteDialect) CallProcedure(proc DoltProcedure, args ...string) string {
+func (d *Dialect) CallProcedure(proc db.DoltProcedure, args ...string) string {
 	fnName := strings.ToLower(string(proc))
 	quotedArgs := make([]string, len(args))
 	for i, arg := range args {
-		quotedArgs[i] = fmt.Sprintf("'%s'", escapeStringLiteral(arg))
+		quotedArgs[i] = fmt.Sprintf("'%s'", db.EscapeStringLiteral(arg))
 	}
 
-	if proc == DoltCheckout && len(args) == 1 {
+	if proc == db.DoltCheckout && len(args) == 1 {
 		return fmt.Sprintf(
 			"SELECT CASE WHEN active_branch() = %s THEN 0 ELSE dolt_checkout(%s) END;",
 			quotedArgs[0], quotedArgs[0],
 		)
 	}
 
-	if proc == DoltReset && len(args) == 1 && args[0] == "." {
+	if proc == db.DoltReset && len(args) == 1 && args[0] == "." {
 		return "SELECT dolt_reset();"
 	}
 
-	if proc == DoltBranch && len(args) == 2 && args[0] == "-f" {
+	if proc == db.DoltBranch && len(args) == 2 && args[0] == "-f" {
 		return fmt.Sprintf(
 			"SELECT CASE WHEN active_branch() = %s THEN 0 ELSE dolt_branch(%s, %s) END;",
 			quotedArgs[1], quotedArgs[0], quotedArgs[1],
 		)
 	}
 
-	if proc == DoltPush && len(args) == 3 && args[0] == "--force" {
+	if proc == db.DoltPush && len(args) == 3 && args[0] == "--force" {
 		return fmt.Sprintf("SELECT dolt_push(%s, %s, %s);", quotedArgs[1], quotedArgs[2], quotedArgs[0])
 	}
 
 	return fmt.Sprintf("SELECT %s(%s);", fnName, strings.Join(quotedArgs, ", "))
 }
 
-func (d *DoltLiteDialect) UseDatabase(_ string) string {
+func (d *Dialect) UseDatabase(_ string) string {
 	return ""
 }
 
-func (d *DoltLiteDialect) ShowTablesQuery() string {
+func (d *Dialect) ShowTablesQuery() string {
 	return "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;"
 }
 
-func (d *DoltLiteDialect) ShowCreateTableQuery(table string) string {
+func (d *Dialect) ShowCreateTableQuery(table string) string {
 	return fmt.Sprintf(
 		"SELECT name AS \"Table\", sql AS \"Create Table\" FROM sqlite_schema WHERE type = 'table' AND name = '%s';",
-		escapeStringLiteral(table),
+		db.EscapeStringLiteral(table),
 	)
 }
 
-func (d *DoltLiteDialect) DescribeTableQuery(table string) string {
+func (d *Dialect) DescribeTableQuery(table string) string {
 	return fmt.Sprintf(
 		"SELECT name AS \"Field\", type AS \"Type\", CASE WHEN \"notnull\" = 0 THEN 'YES' ELSE 'NO' END AS \"Null\", CASE WHEN pk > 0 THEN 'PRI' ELSE '' END AS \"Key\", dflt_value AS \"Default\" FROM pragma_table_info('%s');",
-		escapeStringLiteral(table),
+		db.EscapeStringLiteral(table),
 	)
 }
 
-func (d *DoltLiteDialect) HashOfFunction(ref string) string {
-	return fmt.Sprintf("dolt_hashof('%s')", escapeStringLiteral(ref))
+func (d *Dialect) HashOfFunction(ref string) string {
+	return fmt.Sprintf("dolt_hashof('%s')", db.EscapeStringLiteral(ref))
 }
 
-func (d *DoltLiteDialect) ListTableDiffChangesQuery(table, fromExpr, toExpr string) string {
+func (d *Dialect) ListTableDiffChangesQuery(table, fromExpr, toExpr string) string {
 	diffTable := d.QuoteIdentifier("dolt_diff_" + table)
 	return fmt.Sprintf("SELECT * FROM %s(%s, %s);", diffTable, fromExpr, toExpr)
 }
@@ -278,43 +364,43 @@ var liteMutatingFunctionPattern = regexp.MustCompile(
 	`(?i)\bdolt_(commit|add|reset|merge|branch|checkout|connect_branch|cherry_pick|revert|rebase|tag|remote|push|fetch|pull|clone|gc|config|creds|creds_new|conflicts_resolve)\s*\(`,
 )
 
-func (d *DoltLiteDialect) ValidateReadQuery(query string) error {
+func (d *Dialect) ValidateReadQuery(query string) error {
 	if !liteReadOnlyKeywords[liteLeadingKeyword(query)] {
-		return ErrInvalidSQLReadQuery
+		return db.ErrInvalidSQLReadQuery
 	}
 	if liteContainsMultipleStatements(query) {
-		return ErrInvalidSQLReadQuery
+		return db.ErrInvalidSQLReadQuery
 	}
 	if liteMutatingFunctionPattern.MatchString(query) {
-		return ErrInvalidSQLReadQuery
+		return db.ErrInvalidSQLReadQuery
 	}
 	return nil
 }
 
-func (d *DoltLiteDialect) ValidateWriteQuery(query string) error {
+func (d *Dialect) ValidateWriteQuery(query string) error {
 	keyword := liteLeadingKeyword(query)
 	if keyword == "" {
-		return ErrInvalidSQLWriteQuery
+		return db.ErrInvalidSQLWriteQuery
 	}
 	if liteReadOnlyKeywords[keyword] {
 		if liteMutatingFunctionPattern.MatchString(query) {
 			return nil
 		}
-		return ErrInvalidSQLWriteQuery
+		return db.ErrInvalidSQLWriteQuery
 	}
 	return nil
 }
 
-func (d *DoltLiteDialect) ValidateCreateTableQuery(query string) error {
+func (d *Dialect) ValidateCreateTableQuery(query string) error {
 	if liteLeadingKeyword(query) == "CREATE" && liteSecondKeyword(query) == "TABLE" {
 		return nil
 	}
-	return ErrInvalidCreateTableSQLQuery
+	return db.ErrInvalidCreateTableSQLQuery
 }
 
-func (d *DoltLiteDialect) ValidateAlterTableQuery(query string) error {
+func (d *Dialect) ValidateAlterTableQuery(query string) error {
 	if liteLeadingKeyword(query) == "ALTER" && liteSecondKeyword(query) == "TABLE" {
 		return nil
 	}
-	return ErrInvalidAlterTableSQLQuery
+	return db.ErrInvalidAlterTableSQLQuery
 }

@@ -17,6 +17,8 @@ import (
 
 	"github.com/dolthub/dolt-mcp/mcp/pkg"
 	"github.com/dolthub/dolt-mcp/mcp/pkg/db"
+	"github.com/dolthub/dolt-mcp/mcp/pkg/db/doltlite"
+	"github.com/dolthub/dolt-mcp/mcp/pkg/db/postgres"
 	"github.com/dolthub/dolt-mcp/mcp/pkg/toolsets"
 	"github.com/dolthub/dolt/go/performance/utils/benchmark_runner"
 	"github.com/dolthub/dolt/go/store/constants"
@@ -313,7 +315,7 @@ func createMCPDoltServerTestSuite(ctx context.Context, doltBinPath string, diale
 
 func createDoltLiteTestSuite(ctx context.Context) (*testSuite, error) {
 	dialectType := db.DialectDoltLite
-	dialect := db.NewDialect(dialectType)
+	dialect := doltlite.NewDialect()
 
 	databaseParentDir, err := os.MkdirTemp("", "mcp-server-tests-doltlite-*")
 	if err != nil {
@@ -327,7 +329,7 @@ func createDoltLiteTestSuite(ctx context.Context) (*testSuite, error) {
 		Path:        dbPath,
 		CommitName:  mcpTestCommitterName,
 		CommitEmail: mcpTestCommitterEmail,
-		BusyTimeout: db.DefaultDoltLiteBusyTimeout,
+		BusyTimeout: doltlite.DefaultBusyTimeout,
 	}
 
 	tx, err := db.NewDatabaseTransaction(ctx, mcpConfig)
@@ -365,7 +367,7 @@ func createDoltLiteTestSuite(ctx context.Context) (*testSuite, error) {
 
 func createDoltTestSuite(ctx context.Context, doltBinPath string) (*testSuite, error) {
 	dialectType := db.DialectMySQL
-	dialect := db.NewDialect(dialectType)
+	dialect := db.NewMySQLDialect()
 
 	doltDatabaseParentDir, err := os.MkdirTemp("", "mcp-server-tests-*")
 	if err != nil {
@@ -462,7 +464,7 @@ func createDoltTestSuite(ctx context.Context, doltBinPath string) (*testSuite, e
 
 func createDoltgresTestSuite(ctx context.Context, doltgresBinPath string) (*testSuite, error) {
 	dialectType := db.DialectPostgres
-	dialect := db.NewDialect(dialectType)
+	dialect := postgres.NewDialect()
 
 	dataDir, err := os.MkdirTemp("", "mcp-server-tests-doltgres-*")
 	if err != nil {
@@ -625,7 +627,7 @@ func (s *doltgresServer) Start() error {
 	}
 
 	// Poll the connection until the server is ready.
-	dialect := db.NewPostgresDialect()
+	dialect := postgres.NewDialect()
 	dsn := dialect.FormatDSN(db.Config{
 		Host:     doltServerHost,
 		Port:     doltgresServerPort,

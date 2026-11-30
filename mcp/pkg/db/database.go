@@ -37,21 +37,26 @@ type sqlExecutor interface {
 }
 
 type databaseTransactionImpl struct {
-	executor         sqlExecutor
-	db               *sql.DB
-	conn             *sql.Conn
-	doltLiteDatabase *doltLiteDatabase
-	closeDoltLiteDB  bool
+	executor sqlExecutor
+	db       *sql.DB
+	conn     *sql.Conn
+	// embeddedDB is closed when the transaction finishes, for embedded
+	// transactions that opened their own handle.
+	embeddedDB *sql.DB
 }
 
 var _ DatabaseTransaction = &databaseTransactionImpl{}
 
 func NewDatabaseTransaction(ctx context.Context, config Config) (DatabaseTransaction, error) {
-	if config.DialectType == DialectDoltLite {
-		return newDoltLiteTransaction(ctx, config)
+	dialect, err := NewDialect(config.DialectType)
+	if err != nil {
+		return nil, err
+	}
+	if embedded, ok := dialect.(EmbeddedDialect); ok {
+		return newEmbeddedTransaction(ctx, embedded, config)
 	}
 
-	db, err := newDB(config)
+	db, err := newDB(dialect, config)
 	if err != nil {
 		return nil, err
 	}
@@ -66,48 +71,37 @@ func NewDatabaseTransaction(ctx context.Context, config Config) (DatabaseTransac
 	}, nil
 }
 
-func newDoltLiteTransaction(ctx context.Context, config Config) (DatabaseTransaction, error) {
+func newEmbeddedTransaction(ctx context.Context, dialect EmbeddedDialect, config Config) (DatabaseTransaction, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	database := config.doltLiteDatabase
-	closeDatabase := false
+	database := config.embeddedDB
+	var ownedDB *sql.DB
 	if database == nil {
 		var err error
-		database, err = openDoltLiteDatabase(config)
+		database, err = dialect.OpenDatabase(config)
 		if err != nil {
 			return nil, err
 		}
-		closeDatabase = true
+		ownedDB = database
 	}
 
-	conn, err := database.db.Conn(ctx)
+	conn, err := database.Conn(ctx)
 	if err != nil {
-		if closeDatabase {
-			_ = database.db.Close()
+		if ownedDB != nil {
+			_ = ownedDB.Close()
 		}
 		return nil, err
 	}
 
 	tx := &databaseTransactionImpl{
-		executor:         conn,
-		conn:             conn,
-		doltLiteDatabase: database,
-		closeDoltLiteDB:  closeDatabase,
+		executor:   conn,
+		conn:       conn,
+		embeddedDB: ownedDB,
 	}
 
-	if _, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d;", config.BusyTimeout.Milliseconds())); err != nil {
+	if err = dialect.PrepareConn(ctx, conn, config); err != nil {
 		return nil, tx.finish(err)
-	}
-	if config.CommitName != "" {
-		if _, err = conn.ExecContext(ctx, "SELECT dolt_config('user.name', ?);", config.CommitName); err != nil {
-			return nil, tx.finish(fmt.Errorf("failed to configure DoltLite commit author name: %w", err))
-		}
-	}
-	if config.CommitEmail != "" {
-		if _, err = conn.ExecContext(ctx, "SELECT dolt_config('user.email', ?);", config.CommitEmail); err != nil {
-			return nil, tx.finish(fmt.Errorf("failed to configure DoltLite commit author email: %w", err))
-		}
 	}
 	_, err = conn.ExecContext(ctx, "BEGIN;")
 	if err != nil {
@@ -269,10 +263,10 @@ func isNoActiveTransactionError(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "no transaction is active")
 }
 
-const doltLiteTransactionCleanupTimeout = 5 * time.Second
+const embeddedTransactionCleanupTimeout = 5 * time.Second
 
 func (d *databaseTransactionImpl) recoverPinnedTransaction(originalErr error) error {
-	cleanupCtx, cancel := context.WithTimeout(context.Background(), doltLiteTransactionCleanupTimeout)
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), embeddedTransactionCleanupTimeout)
 	defer cancel()
 
 	_, cleanupErr := d.conn.ExecContext(cleanupCtx, "ROLLBACK;")
@@ -282,7 +276,7 @@ func (d *databaseTransactionImpl) recoverPinnedTransaction(originalErr error) er
 
 	return errors.Join(
 		originalErr,
-		fmt.Errorf("failed to clean up DoltLite transaction: %w", cleanupErr),
+		fmt.Errorf("failed to clean up embedded transaction: %w", cleanupErr),
 	)
 }
 
@@ -299,8 +293,8 @@ func (d *databaseTransactionImpl) finish(err error) error {
 			err = cerr
 		}
 	}
-	if d.closeDoltLiteDB && d.doltLiteDatabase != nil {
-		cerr := d.doltLiteDatabase.db.Close()
+	if d.embeddedDB != nil {
+		cerr := d.embeddedDB.Close()
 		if err == nil {
 			err = cerr
 		}
@@ -308,7 +302,7 @@ func (d *databaseTransactionImpl) finish(err error) error {
 	d.executor = nil
 	d.conn = nil
 	d.db = nil
-	d.doltLiteDatabase = nil
+	d.embeddedDB = nil
 	return err
 }
 
@@ -358,75 +352,43 @@ func (d *databaseTransactionImpl) Commit(ctx context.Context) (err error) {
 	return
 }
 
-type doltLiteDatabase struct {
-	db *sql.DB
-}
-
-// PrepareDatabase opens an embedded database when configured.
+// PrepareDatabase opens the shared handle for an embedded dialect. It is a
+// no-op for server dialects.
 func PrepareDatabase(config *Config) error {
 	if config == nil {
 		return errors.New("database config is nil")
 	}
-	if config.DialectType != DialectDoltLite {
+	dialect, err := NewDialect(config.DialectType)
+	if err != nil {
+		return err
+	}
+	embedded, ok := dialect.(EmbeddedDialect)
+	if !ok {
 		return nil
 	}
 	if err := config.Validate(); err != nil {
 		return err
 	}
-	if config.doltLiteDatabase != nil {
+	if config.embeddedDB != nil {
 		return nil
 	}
-	database, err := openDoltLiteDatabase(*config)
+	database, err := embedded.OpenDatabase(*config)
 	if err != nil {
 		return err
 	}
-	config.doltLiteDatabase = database
+	config.embeddedDB = database
 	return nil
 }
 
-// CloseDatabase closes an embedded database when configured.
+// CloseDatabase closes the shared handle opened by PrepareDatabase, if any.
 func CloseDatabase(config Config) error {
-	if config.DialectType != DialectDoltLite || config.doltLiteDatabase == nil {
+	if config.embeddedDB == nil {
 		return nil
 	}
-	return config.doltLiteDatabase.db.Close()
+	return config.embeddedDB.Close()
 }
 
-func openDoltLiteDatabase(config Config) (*doltLiteDatabase, error) {
-	dialect := NewDialect(config.DialectType)
-	dsn := dialect.FormatDSN(config)
-
-	if err := registerDoltLiteDriver(config); err != nil {
-		return nil, err
-	}
-
-	db, err := sql.Open(doltLiteDriverName, dsn)
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxIdleConns(0)
-
-	if err := db.Ping(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("failed to open DoltLite database %s (the file may have been written by an incompatible DoltLite version): %w", dsn, err)
-	}
-
-	var engine string
-	if err := db.QueryRow("SELECT doltlite_engine();").Scan(&engine); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("failed to verify DoltLite engine (is the binary linked against libdoltlite?): %w", err)
-	}
-	if engine != "prolly" {
-		db.Close()
-		return nil, fmt.Errorf("unexpected DoltLite storage engine %q, expected \"prolly\"", engine)
-	}
-
-	return &doltLiteDatabase{db: db}, nil
-}
-
-func newDB(config Config) (*sql.DB, error) {
-	dialect := NewDialect(config.DialectType)
-
+func newDB(dialect Dialect, config Config) (*sql.DB, error) {
 	if err := dialect.ConfigureTLS(&config); err != nil {
 		return nil, err
 	}

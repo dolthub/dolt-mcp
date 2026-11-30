@@ -91,7 +91,7 @@ func (d *MySQLDialect) QuoteIdentifier(name string) string {
 func (d *MySQLDialect) CallProcedure(proc DoltProcedure, args ...string) string {
 	quotedArgs := make([]string, len(args))
 	for i, arg := range args {
-		quotedArgs[i] = fmt.Sprintf("'%s'", escapeStringLiteral(arg))
+		quotedArgs[i] = fmt.Sprintf("'%s'", EscapeStringLiteral(arg))
 	}
 	return fmt.Sprintf("CALL %s(%s);", string(proc), strings.Join(quotedArgs, ", "))
 }

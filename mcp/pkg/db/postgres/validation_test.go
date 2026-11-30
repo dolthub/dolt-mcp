@@ -1,13 +1,11 @@
-package tools
+package postgres
 
 import (
 	"testing"
-
-	"github.com/dolthub/dolt-mcp/mcp/pkg/db"
 )
 
 func TestPostgresValidateReadQuery_AcceptsReadStatements(t *testing.T) {
-	dialect := db.NewDialect(db.DialectPostgres)
+	dialect := NewDialect()
 	cases := []string{
 		"SHOW TABLES",
 		"SHOW DATABASES",
@@ -27,7 +25,7 @@ func TestPostgresValidateReadQuery_AcceptsReadStatements(t *testing.T) {
 }
 
 func TestPostgresValidateReadQuery_RejectsNonReadStatements(t *testing.T) {
-	dialect := db.NewDialect(db.DialectPostgres)
+	dialect := NewDialect()
 	cases := []string{
 		"INSERT INTO t VALUES (1)",
 		"UPDATE t SET id = 2",
@@ -47,7 +45,7 @@ func TestPostgresValidateReadQuery_RejectsNonReadStatements(t *testing.T) {
 }
 
 func TestPostgresValidateWriteQuery_AcceptsNonReadStatements(t *testing.T) {
-	dialect := db.NewDialect(db.DialectPostgres)
+	dialect := NewDialect()
 	cases := []string{
 		"INSERT INTO t VALUES (1)",
 		"UPDATE t SET id = 2",
@@ -67,7 +65,7 @@ func TestPostgresValidateWriteQuery_AcceptsNonReadStatements(t *testing.T) {
 }
 
 func TestPostgresValidateWriteQuery_RejectsReadStatements(t *testing.T) {
-	dialect := db.NewDialect(db.DialectPostgres)
+	dialect := NewDialect()
 	cases := []string{
 		"SELECT 1",
 		"SHOW TABLES",
@@ -85,7 +83,7 @@ func TestPostgresValidateWriteQuery_RejectsReadStatements(t *testing.T) {
 }
 
 func TestPostgresValidateCreateTableQuery_AcceptsCreateTable(t *testing.T) {
-	dialect := db.NewDialect(db.DialectPostgres)
+	dialect := NewDialect()
 	cases := []string{
 		"CREATE TABLE t (id int)",
 		`CREATE TABLE "t" (id int PRIMARY KEY, name varchar(100))`,
@@ -101,7 +99,7 @@ func TestPostgresValidateCreateTableQuery_AcceptsCreateTable(t *testing.T) {
 }
 
 func TestPostgresValidateCreateTableQuery_RejectsNonCreateTable(t *testing.T) {
-	dialect := db.NewDialect(db.DialectPostgres)
+	dialect := NewDialect()
 	cases := []string{
 		"SELECT 1",
 		"INSERT INTO t VALUES (1)",
@@ -119,7 +117,7 @@ func TestPostgresValidateCreateTableQuery_RejectsNonCreateTable(t *testing.T) {
 }
 
 func TestPostgresValidateAlterTableQuery_AcceptsAlterTable(t *testing.T) {
-	dialect := db.NewDialect(db.DialectPostgres)
+	dialect := NewDialect()
 	cases := []string{
 		"ALTER TABLE t ADD COLUMN c int",
 		`ALTER TABLE "t" DROP COLUMN c`,
@@ -135,7 +133,7 @@ func TestPostgresValidateAlterTableQuery_AcceptsAlterTable(t *testing.T) {
 }
 
 func TestPostgresValidateAlterTableQuery_RejectsNonAlterTable(t *testing.T) {
-	dialect := db.NewDialect(db.DialectPostgres)
+	dialect := NewDialect()
 	cases := []string{
 		"SELECT 1",
 		"INSERT INTO t VALUES (1)",

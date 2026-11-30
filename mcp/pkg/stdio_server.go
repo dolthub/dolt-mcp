@@ -27,6 +27,10 @@ type StdioServer interface {
 var _ StdioServer = &stdioServerImpl{}
 
 func NewMCPStdioServer(logger *zap.Logger, config db.Config, opts ...Option) (StdioServer, error) {
+	dialect, err := db.NewDialect(config.DialectType)
+	if err != nil {
+		return nil, err
+	}
 	if err := db.PrepareDatabase(&config); err != nil {
 		return nil, fmt.Errorf("failed to prepare database: %w", err)
 	}
@@ -47,7 +51,7 @@ func NewMCPStdioServer(logger *zap.Logger, config db.Config, opts ...Option) (St
 	srv := &stdioServerImpl{
 		mcp:         mcp,
 		dbConfig:    config,
-		dialect:     db.NewDialect(config.DialectType),
+		dialect:     dialect,
 		stdioServer: stdioServer,
 	}
 

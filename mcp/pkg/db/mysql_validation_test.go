@@ -1,13 +1,11 @@
-package tools
+package db
 
 import (
 	"testing"
-
-	"github.com/dolthub/dolt-mcp/mcp/pkg/db"
 )
 
 func TestValidateReadQuery_AcceptsReadStatements(t *testing.T) {
-	dialect := db.NewDialect(db.DialectMySQL)
+	dialect := NewMySQLDialect()
 	cases := []string{
 		"SHOW PROCESSLIST",
 		"SHOW TABLES",
@@ -25,7 +23,7 @@ func TestValidateReadQuery_AcceptsReadStatements(t *testing.T) {
 }
 
 func TestValidateReadQuery_RejectsNonReadStatements(t *testing.T) {
-	dialect := db.NewDialect(db.DialectMySQL)
+	dialect := NewMySQLDialect()
 	cases := []string{
 		"KILL 123",
 		"INSERT INTO t VALUES (1)",
@@ -42,7 +40,7 @@ func TestValidateReadQuery_RejectsNonReadStatements(t *testing.T) {
 }
 
 func TestValidateWriteQuery_AcceptsNonReadStatements(t *testing.T) {
-	dialect := db.NewDialect(db.DialectMySQL)
+	dialect := NewMySQLDialect()
 	cases := []string{
 		"KILL 123",
 		"INSERT INTO t VALUES (1)",
@@ -63,7 +61,7 @@ func TestValidateWriteQuery_AcceptsNonReadStatements(t *testing.T) {
 }
 
 func TestValidateWriteQuery_RejectsReadStatements(t *testing.T) {
-	dialect := db.NewDialect(db.DialectMySQL)
+	dialect := NewMySQLDialect()
 	cases := []string{
 		"SELECT 1",
 		"SHOW PROCESSLIST",
