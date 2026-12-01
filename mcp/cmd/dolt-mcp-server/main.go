@@ -14,6 +14,8 @@ import (
 
 	"github.com/dolthub/dolt-mcp/mcp/pkg"
 	"github.com/dolthub/dolt-mcp/mcp/pkg/db"
+	doltlitedb "github.com/dolthub/dolt-mcp/mcp/pkg/db/doltlite"
+	_ "github.com/dolthub/dolt-mcp/mcp/pkg/db/postgres"
 	"github.com/dolthub/dolt-mcp/mcp/pkg/toolsets"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -84,7 +86,7 @@ var (
 	dbFile      = flag.String(dbFileFlag, "", "Path to the DoltLite database file. The file is created if it does not exist. Only used with --doltlite.")
 	commitName  = flag.String(commitNameFlag, "", "The author name used for Dolt commits. Only used with --doltlite.")
 	commitEmail = flag.String(commitEmailFlag, "", "The author email used for Dolt commits. Only used with --doltlite.")
-	busyTimeout = flag.Duration(busyTimeoutFlag, db.DefaultDoltLiteBusyTimeout, "How long DoltLite waits for a conflicting lock. Set to 0 to fail immediately.")
+	busyTimeout = flag.Duration(busyTimeoutFlag, doltlitedb.DefaultBusyTimeout, "How long DoltLite waits for a conflicting lock. Set to 0 to fail immediately.")
 )
 
 // Deprecated flags (kept for backwards compatibility).

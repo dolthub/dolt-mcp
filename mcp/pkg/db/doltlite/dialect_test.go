@@ -1,41 +1,43 @@
-package db
+package doltlite
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/dolthub/dolt-mcp/mcp/pkg/db"
 )
 
 func TestDoltLiteDialectCallProcedure(t *testing.T) {
-	d := NewDoltLiteDialect()
+	d := NewDialect()
 
 	require.Equal(t,
 		"SELECT dolt_commit('-m', 'my message');",
-		d.CallProcedure(DoltCommit, "-m", "my message"))
+		d.CallProcedure(db.DoltCommit, "-m", "my message"))
 
 	require.Equal(t,
 		"SELECT dolt_branch('feature');",
-		d.CallProcedure(DoltBranch, "feature"))
+		d.CallProcedure(db.DoltBranch, "feature"))
 
 	require.Equal(t,
 		"SELECT CASE WHEN active_branch() = 'feature' THEN 0 ELSE dolt_checkout('feature') END;",
-		d.CallProcedure(DoltCheckout, "feature"))
+		d.CallProcedure(db.DoltCheckout, "feature"))
 
 	require.Equal(t,
 		"SELECT dolt_commit('-m', 'it''s a message');",
-		d.CallProcedure(DoltCommit, "-m", "it's a message"))
+		d.CallProcedure(db.DoltCommit, "-m", "it's a message"))
 
-	require.Equal(t, "SELECT dolt_reset();", d.CallProcedure(DoltReset, "."))
+	require.Equal(t, "SELECT dolt_reset();", d.CallProcedure(db.DoltReset, "."))
 	require.Equal(t,
 		"SELECT CASE WHEN active_branch() = 'main' THEN 0 ELSE dolt_branch('-f', 'main') END;",
-		d.CallProcedure(DoltBranch, "-f", "main"))
+		d.CallProcedure(db.DoltBranch, "-f", "main"))
 	require.Equal(t,
 		"SELECT dolt_push('origin', 'main', '--force');",
-		d.CallProcedure(DoltPush, "--force", "origin", "main"))
+		d.CallProcedure(db.DoltPush, "--force", "origin", "main"))
 }
 
 func TestDoltLiteDialectSQLGeneration(t *testing.T) {
-	d := NewDoltLiteDialect()
+	d := NewDialect()
 
 	require.Equal(t, `"my""table"`, d.QuoteIdentifier(`my"table`))
 	require.Equal(t, "", d.UseDatabase("anything"))
@@ -45,32 +47,16 @@ func TestDoltLiteDialectSQLGeneration(t *testing.T) {
 	require.Contains(t, d.ShowCreateTableQuery("it's"), "name = 'it''s'")
 }
 
-func TestDiffTableIdentifiersAndRefsAreEscaped(t *testing.T) {
-	fromExpr := "'from'"
-	toExpr := "'to'"
-
-	mysql := NewMySQLDialect()
-	require.Equal(t,
-		"SELECT * FROM `dolt_diff_odd``name` WHERE from_commit = 'from' AND to_commit = 'to';",
-		mysql.ListTableDiffChangesQuery("odd`name", fromExpr, toExpr))
-	require.Equal(t, "HASHOF('a''b')", mysql.HashOfFunction("a'b"))
-	require.Equal(t, "CALL DOLT_BRANCH('a''b');", mysql.CallProcedure(DoltBranch, "a'b"))
-
-	postgres := NewPostgresDialect()
-	require.Equal(t,
-		`SELECT * FROM "dolt_diff_odd""name" WHERE from_commit = 'from' AND to_commit = 'to';`,
-		postgres.ListTableDiffChangesQuery(`odd"name`, fromExpr, toExpr))
-	require.Equal(t, "HASHOF('a''b')", postgres.HashOfFunction("a'b"))
-	require.Equal(t, "SELECT dolt_branch('a''b');", postgres.CallProcedure(DoltBranch, "a'b"))
-
-	lite := NewDoltLiteDialect()
+func TestDoltLiteDiffTableIdentifiersAndRefsAreEscaped(t *testing.T) {
+	lite := NewDialect()
 	require.Equal(t,
 		`SELECT * FROM "dolt_diff_odd""name"('from', 'to');`,
-		lite.ListTableDiffChangesQuery(`odd"name`, fromExpr, toExpr))
+		lite.ListTableDiffChangesQuery(`odd"name`, "'from'", "'to'"))
+	require.Equal(t, "dolt_hashof('a''b')", lite.HashOfFunction("a'b"))
 }
 
 func TestDoltLiteDialectSupportsTool(t *testing.T) {
-	d := NewDoltLiteDialect()
+	d := NewDialect()
 
 	unsupported := []string{
 		"list_databases",
@@ -105,7 +91,7 @@ func TestDoltLiteDialectSupportsTool(t *testing.T) {
 }
 
 func TestDoltLiteDialectValidateReadQuery(t *testing.T) {
-	d := NewDoltLiteDialect()
+	d := NewDialect()
 
 	valid := []string{
 		"SELECT * FROM people;",
@@ -143,7 +129,7 @@ func TestDoltLiteDialectValidateReadQuery(t *testing.T) {
 }
 
 func TestDoltLiteDialectReadQueryAllowsSemicolonsInTrivia(t *testing.T) {
-	d := NewDoltLiteDialect()
+	d := NewDialect()
 
 	require.NoError(t, d.ValidateReadQuery("SELECT ';' AS value;"))
 	require.NoError(t, d.ValidateReadQuery("SELECT 1; -- trailing ; comment\n"))
@@ -151,7 +137,7 @@ func TestDoltLiteDialectReadQueryAllowsSemicolonsInTrivia(t *testing.T) {
 }
 
 func TestDoltLiteDialectValidateWriteQuery(t *testing.T) {
-	d := NewDoltLiteDialect()
+	d := NewDialect()
 
 	valid := []string{
 		"INSERT INTO people VALUES (1);",
@@ -176,7 +162,7 @@ func TestDoltLiteDialectValidateWriteQuery(t *testing.T) {
 }
 
 func TestDoltLiteDialectValidateDDLQueries(t *testing.T) {
-	d := NewDoltLiteDialect()
+	d := NewDialect()
 
 	require.NoError(t, d.ValidateCreateTableQuery("CREATE TABLE t (id INTEGER PRIMARY KEY);"))
 	require.Error(t, d.ValidateCreateTableQuery("SELECT 1;"))
