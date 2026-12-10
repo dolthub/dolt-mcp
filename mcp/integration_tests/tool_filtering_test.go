@@ -19,56 +19,29 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-func pickFreePort(t *testing.T) int {
+func startFilteredMCPServer(t *testing.T, base db.Config, cfg toolsets.ToolFilterConfig) *TestClient {
 	t.Helper()
+
+	// Copy only exported fields so embedded dialects open an independent handle.
+	config := db.Config{
+		DSN: base.DSN, Host: base.Host, User: base.User, Password: base.Password,
+		DatabaseName: base.DatabaseName, Port: base.Port, ParseTime: base.ParseTime,
+		MultiStatements: base.MultiStatements, TLS: base.TLS, TLSCAFile: base.TLSCAFile,
+		DialectType: base.DialectType, Path: base.Path, CommitName: base.CommitName,
+		CommitEmail: base.CommitEmail, BusyTimeout: base.BusyTimeout,
+	}
+
+	dialect, err := db.NewDialect(config.DialectType)
+	require.NoError(t, err)
+	ts, err := toolsets.NewPrimitiveToolSetV1(dialect, cfg)
+	require.NoError(t, err)
+
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())
-	return port
-}
 
-func copyExportedDBConfig(c db.Config) db.Config {
-	return db.Config{
-		DSN:             c.DSN,
-		Host:            c.Host,
-		User:            c.User,
-		Password:        c.Password,
-		DatabaseName:    c.DatabaseName,
-		Port:            c.Port,
-		ParseTime:       c.ParseTime,
-		MultiStatements: c.MultiStatements,
-		TLS:             c.TLS,
-		TLSCAFile:       c.TLSCAFile,
-		DialectType:     c.DialectType,
-		Path:            c.Path,
-		CommitName:      c.CommitName,
-		CommitEmail:     c.CommitEmail,
-		BusyTimeout:     c.BusyTimeout,
-	}
-}
-
-func startFilteredMCPServer(t *testing.T, config db.Config, cfg toolsets.ToolFilterConfig) (*TestClient, *mcp.InitializeResult) {
-	t.Helper()
-
-	config = copyExportedDBConfig(config)
-
-	dialect, err := db.NewDialect(config.DialectType)
-	require.NoError(t, err)
-
-	ts, err := toolsets.NewPrimitiveToolSetV1(dialect, cfg)
-	require.NoError(t, err)
-
-	port := pickFreePort(t)
-	srv, err := pkg.NewMCPHTTPServer(
-		zap.NewNop(),
-		config,
-		port,
-		nil,
-		"",
-		nil,
-		toolsets.WithToolSet(ts),
-	)
+	srv, err := pkg.NewMCPHTTPServer(zap.NewNop(), config, port, nil, "", nil, toolsets.WithToolSet(ts))
 	require.NoError(t, err)
 
 	srvCtx, cancel := context.WithCancel(context.Background())
@@ -83,125 +56,93 @@ func startFilteredMCPServer(t *testing.T, config db.Config, cfg toolsets.ToolFil
 	})
 
 	url := fmt.Sprintf("http://127.0.0.1:%d/mcp", port)
-	var (
-		client     *TestClient
-		serverInfo *mcp.InitializeResult
-	)
+	var client *TestClient
 	require.Eventually(t, func() bool {
 		c, cerr := NewMCPHTTPTestClient(url)
 		if cerr != nil {
 			return false
 		}
-		info, ierr := c.Initialize(context.Background())
-		if ierr != nil {
+		if _, ierr := c.Initialize(context.Background()); ierr != nil {
 			return false
 		}
 		client = c
-		serverInfo = info
 		return true
-	}, 5*time.Second, 50*time.Millisecond, "filtered MCP server did not become ready")
+	}, 5*time.Second, 50*time.Millisecond)
+	return client
+}
 
-	return client, serverInfo
+func listToolNames(t *testing.T, ctx context.Context, client *TestClient) []string {
+	t.Helper()
+	res, err := client.ListTools(ctx)
+	require.NoError(t, err)
+	names := make([]string, len(res.Tools))
+	for i, tool := range res.Tools {
+		names[i] = tool.Name
+	}
+	sort.Strings(names)
+	return names
+}
+
+func callTool(ctx context.Context, client *TestClient, name string, args map[string]any) (*mcp.CallToolResult, error) {
+	return client.CallTool(ctx, mcp.CallToolRequest{
+		Params: mcp.CallToolParams{Name: name, Arguments: args},
+	})
 }
 
 func testReadOnlyModeFiltering(s *testSuite, testBranchName string) {
 	ctx := context.Background()
-	client, _ := startFilteredMCPServer(s.t, s.mcpServer.DBConfig(), toolsets.ToolFilterConfig{
-		ReadOnly: true,
-	})
+	client := startFilteredMCPServer(s.t, s.mcpServer.DBConfig(), toolsets.ToolFilterConfig{ReadOnly: true})
 
-	listRes, err := client.ListTools(ctx)
-	require.NoError(s.t, err)
-
-	gotNames := make([]string, len(listRes.Tools))
-	for i, tool := range listRes.Tools {
-		gotNames[i] = tool.Name
-	}
-	sort.Strings(gotNames)
-
-	expectedNames := make([]string, 0)
+	var expected []string
 	for _, name := range toolsets.ReadOnlyToolNames() {
 		if s.dialect.SupportsTool(name) {
-			expectedNames = append(expectedNames, name)
+			expected = append(expected, name)
 		}
 	}
-	sort.Strings(expectedNames)
-	require.Equal(s.t, expectedNames, gotNames)
+	sort.Strings(expected)
+	require.Equal(s.t, expected, listToolNames(s.t, ctx, client))
 
-	// Calling an excluded write tool fails as an unknown tool.
-	_, err = client.CallTool(ctx, mcp.CallToolRequest{
-		Params: mcp.CallToolParams{
-			Name: tools.ExecToolName,
-			Arguments: map[string]any{
-				tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
-				tools.WorkingBranchCallToolArgumentName:   testBranchName,
-				tools.QueryCallToolArgumentName:           "DELETE FROM people;",
-			},
-		},
+	_, err := callTool(ctx, client, tools.ExecToolName, map[string]any{
+		tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
+		tools.WorkingBranchCallToolArgumentName:   testBranchName,
+		tools.QueryCallToolArgumentName:           "DELETE FROM people;",
 	})
 	require.Error(s.t, err)
 	require.Contains(s.t, err.Error(), tools.ExecToolName)
 
-	// Calling a read-only tool succeeds.
-	queryRes, err := client.CallTool(ctx, mcp.CallToolRequest{
-		Params: mcp.CallToolParams{
-			Name: tools.QueryToolName,
-			Arguments: map[string]any{
-				tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
-				tools.WorkingBranchCallToolArgumentName:   testBranchName,
-				tools.QueryCallToolArgumentName:           testQueryToolQuery.Get(s.dialectType),
-			},
-		},
+	res, err := callTool(ctx, client, tools.QueryToolName, map[string]any{
+		tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
+		tools.WorkingBranchCallToolArgumentName:   testBranchName,
+		tools.QueryCallToolArgumentName:           testQueryToolQuery.Get(s.dialectType),
 	})
 	require.NoError(s.t, err)
-	require.False(s.t, queryRes.IsError)
+	require.False(s.t, res.IsError)
 }
 
 func testAllowlistModeFiltering(s *testSuite, testBranchName string) {
 	ctx := context.Background()
-	client, _ := startFilteredMCPServer(s.t, s.mcpServer.DBConfig(), toolsets.ToolFilterConfig{
+	client := startFilteredMCPServer(s.t, s.mcpServer.DBConfig(), toolsets.ToolFilterConfig{
 		AllowedTools:    []string{tools.QueryToolName, tools.SelectActiveBranchToolName},
 		HasAllowedTools: true,
 	})
 
-	listRes, err := client.ListTools(ctx)
-	require.NoError(s.t, err)
+	require.Equal(s.t, []string{tools.QueryToolName, tools.SelectActiveBranchToolName}, listToolNames(s.t, ctx, client))
 
-	gotNames := make([]string, len(listRes.Tools))
-	for i, tool := range listRes.Tools {
-		gotNames[i] = tool.Name
-	}
-	sort.Strings(gotNames)
-	require.Equal(s.t, []string{tools.QueryToolName, tools.SelectActiveBranchToolName}, gotNames)
-
-	// Tools outside the allowlist fail as unknown even if they are read-only.
-	_, err = client.CallTool(ctx, mcp.CallToolRequest{
-		Params: mcp.CallToolParams{
-			Name: tools.ShowTablesToolName,
-			Arguments: map[string]any{
-				tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
-				tools.WorkingBranchCallToolArgumentName:   testBranchName,
-			},
-		},
+	_, err := callTool(ctx, client, tools.ShowTablesToolName, map[string]any{
+		tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
+		tools.WorkingBranchCallToolArgumentName:   testBranchName,
 	})
 	require.Error(s.t, err)
 	require.Contains(s.t, err.Error(), tools.ShowTablesToolName)
 
-	// Allowed tools execute normally.
-	branchRes, err := client.CallTool(ctx, mcp.CallToolRequest{
-		Params: mcp.CallToolParams{
-			Name: tools.SelectActiveBranchToolName,
-			Arguments: map[string]any{
-				tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
-				tools.WorkingBranchCallToolArgumentName:   testBranchName,
-			},
-		},
+	res, err := callTool(ctx, client, tools.SelectActiveBranchToolName, map[string]any{
+		tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
+		tools.WorkingBranchCallToolArgumentName:   testBranchName,
 	})
 	require.NoError(s.t, err)
-	require.False(s.t, branchRes.IsError)
-	branchText, err := resultToString(branchRes)
+	text, err := resultToString(res)
 	require.NoError(s.t, err)
-	require.Contains(s.t, branchText, testBranchName)
+	require.Contains(s.t, text, testBranchName)
 }
 
 func testSelectOnlyUserReadsBranchesWithoutExecute(s *testSuite, testBranchName string) {
@@ -210,10 +151,9 @@ func testSelectOnlyUserReadsBranchesWithoutExecute(s *testSuite, testBranchName 
 	}
 
 	ctx := context.Background()
-	roUser := "mcp-select-only"
-	roPassword := "selectonlypw"
+	roUser, roPassword := "mcp-select-only", "selectonlypw"
 
-	// Create a database user with SELECT privilege only and no EXECUTE privilege.
+	// Create a user with SELECT privilege only and no EXECUTE privilege.
 	_, err := s.testDb.ExecContext(ctx, fmt.Sprintf("DROP USER IF EXISTS '%s'@'%%';", roUser))
 	require.NoError(s.t, err)
 	_, err = s.testDb.ExecContext(ctx, fmt.Sprintf("CREATE USER '%s'@'%%' IDENTIFIED BY '%s';", roUser, roPassword))
@@ -227,71 +167,34 @@ func testSelectOnlyUserReadsBranchesWithoutExecute(s *testSuite, testBranchName 
 	roConfig := s.mcpServer.DBConfig()
 	roConfig.User = roUser
 	roConfig.Password = roPassword
+	client := startFilteredMCPServer(s.t, roConfig, toolsets.ToolFilterConfig{ReadOnly: true})
 
-	client, _ := startFilteredMCPServer(s.t, roConfig, toolsets.ToolFilterConfig{
-		ReadOnly: true,
-	})
-
-	// Verify branch-scoped read-only tools work on a non-main branch without EXECUTE.
-	branchTools := []struct {
-		name      string
-		args      map[string]any
-		expectSub string
-	}{
-		{
-			name: tools.SelectActiveBranchToolName,
-			args: map[string]any{
-				tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
-				tools.WorkingBranchCallToolArgumentName:   testBranchName,
-			},
-			expectSub: testBranchName,
-		},
-		{
-			name: tools.QueryToolName,
-			args: map[string]any{
-				tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
-				tools.WorkingBranchCallToolArgumentName:   testBranchName,
-				tools.QueryCallToolArgumentName:           "SELECT * FROM `people`;",
-			},
-			expectSub: "tim",
-		},
-		{
-			name: tools.ShowTablesToolName,
-			args: map[string]any{
-				tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
-				tools.WorkingBranchCallToolArgumentName:   testBranchName,
-			},
-			expectSub: "people",
-		},
-		{
-			name: tools.DescribeTableToolName,
-			args: map[string]any{
-				tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
-				tools.WorkingBranchCallToolArgumentName:   testBranchName,
-				tools.TableCallToolArgumentName:           "people",
-			},
-			expectSub: "first_name",
-		},
-		{
-			name: tools.ListDoltCommitsToolName,
-			args: map[string]any{
-				tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
-				tools.WorkingBranchCallToolArgumentName:   testBranchName,
-			},
-			expectSub: "seed test database",
-		},
+	baseArgs := func(extra ...string) map[string]any {
+		args := map[string]any{
+			tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
+			tools.WorkingBranchCallToolArgumentName:   testBranchName,
+		}
+		for i := 0; i+1 < len(extra); i += 2 {
+			args[extra[i]] = extra[i+1]
+		}
+		return args
 	}
 
-	for _, tc := range branchTools {
-		res, callErr := client.CallTool(ctx, mcp.CallToolRequest{
-			Params: mcp.CallToolParams{
-				Name:      tc.name,
-				Arguments: tc.args,
-			},
-		})
-		require.NoError(s.t, callErr, "tool %s failed RPC", tc.name)
-		text, textErr := resultToString(res)
-		require.NoError(s.t, textErr, "tool %s returned error result", tc.name)
-		require.Contains(s.t, strings.ToLower(text), strings.ToLower(tc.expectSub), "tool %s output mismatch", tc.name)
+	checks := []struct {
+		name, expect string
+		args         map[string]any
+	}{
+		{tools.SelectActiveBranchToolName, testBranchName, baseArgs()},
+		{tools.QueryToolName, "tim", baseArgs(tools.QueryCallToolArgumentName, "SELECT * FROM `people`;")},
+		{tools.ShowTablesToolName, "people", baseArgs()},
+		{tools.DescribeTableToolName, "first_name", baseArgs(tools.TableCallToolArgumentName, "people")},
+		{tools.ListDoltCommitsToolName, "seed test database", baseArgs()},
+	}
+	for _, tc := range checks {
+		res, err := callTool(ctx, client, tc.name, tc.args)
+		require.NoError(s.t, err, tc.name)
+		text, err := resultToString(res)
+		require.NoError(s.t, err, tc.name)
+		require.Contains(s.t, strings.ToLower(text), strings.ToLower(tc.expect), tc.name)
 	}
 }
