@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -245,261 +246,144 @@ func liteSecondKeyword(query string) string {
 	return liteLeadingKeyword(s[idx+len(first):])
 }
 
-type liteTokenKind int
-
-const (
-	liteTokWord liteTokenKind = iota
-	liteTokLParen
-	liteTokRParen
-	liteTokComma
-	liteTokSemi
-	liteTokOther
-)
-
-type liteToken struct {
-	kind   liteTokenKind
-	text   string
-	quoted bool
+var liteReadOnlyKeywords = map[string]bool{
+	"SELECT":  true,
+	"WITH":    true,
+	"VALUES":  true,
+	"EXPLAIN": true,
 }
 
-func isLiteIdentStart(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-}
+func liteContainsMultipleStatements(query string) bool {
+	const (
+		liteScanNormal = iota
+		liteScanSingleQuote
+		liteScanDoubleQuote
+		liteScanBacktick
+		liteScanBracket
+		liteScanLineComment
+		liteScanBlockComment
+	)
 
-func isLiteIdentPart(c byte) bool {
-	return isLiteIdentStart(c) || (c >= '0' && c <= '9')
-}
-
-func liteScanTokens(query string) []liteToken {
-	var tokens []liteToken
-	n := len(query)
-	for i := 0; i < n; {
+	state := liteScanNormal
+	seenStatement := false
+	endedStatement := false
+	for i := 0; i < len(query); i++ {
 		c := query[i]
 		next := byte(0)
-		if i+1 < n {
+		if i+1 < len(query) {
 			next = query[i+1]
 		}
-		switch {
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v':
-			i++
-		case c == '-' && next == '-':
-			i += 2
-			for i < n && query[i] != '\n' && query[i] != '\r' {
-				i++
-			}
-		case c == '/' && next == '*':
-			i += 2
-			for i+1 < n && !(query[i] == '*' && query[i+1] == '/') {
-				i++
-			}
-			if i+1 < n {
-				i += 2
-			} else {
-				i = n
-			}
-		case c == '\'':
-			i++
-			for i < n {
-				if query[i] == '\'' {
-					if i+1 < n && query[i+1] == '\'' {
-						i += 2
-						continue
-					}
+
+		switch state {
+		case liteScanSingleQuote:
+			if c == '\'' {
+				if next == '\'' {
 					i++
-					break
+				} else {
+					state = liteScanNormal
 				}
-				i++
 			}
-			tokens = append(tokens, liteToken{kind: liteTokOther})
-		case c == '"' || c == '`':
-			quote := c
-			i++
-			var b strings.Builder
-			for i < n {
-				if query[i] == quote {
-					if i+1 < n && query[i+1] == quote {
-						b.WriteByte(quote)
-						i += 2
-						continue
-					}
+		case liteScanDoubleQuote:
+			if c == '"' {
+				if next == '"' {
 					i++
-					break
+				} else {
+					state = liteScanNormal
 				}
-				b.WriteByte(query[i])
+			}
+		case liteScanBacktick:
+			if c == '`' {
+				if next == '`' {
+					i++
+				} else {
+					state = liteScanNormal
+				}
+			}
+		case liteScanBracket:
+			if c == ']' {
+				state = liteScanNormal
+			}
+		case liteScanLineComment:
+			if c == '\n' || c == '\r' {
+				state = liteScanNormal
+			}
+		case liteScanBlockComment:
+			if c == '*' && next == '/' {
+				state = liteScanNormal
 				i++
 			}
-			tokens = append(tokens, liteToken{kind: liteTokWord, text: b.String(), quoted: true})
-		case c == '[':
-			i++
-			start := i
-			for i < n && query[i] != ']' {
-				i++
-			}
-			text := query[start:i]
-			if i < n {
-				i++
-			}
-			tokens = append(tokens, liteToken{kind: liteTokWord, text: text, quoted: true})
-		case isLiteIdentStart(c):
-			start := i
-			i++
-			for i < n && isLiteIdentPart(query[i]) {
-				i++
-			}
-			tokens = append(tokens, liteToken{kind: liteTokWord, text: query[start:i]})
-		case c == '(':
-			tokens = append(tokens, liteToken{kind: liteTokLParen, text: "("})
-			i++
-		case c == ')':
-			tokens = append(tokens, liteToken{kind: liteTokRParen, text: ")"})
-			i++
-		case c == ',':
-			tokens = append(tokens, liteToken{kind: liteTokComma, text: ","})
-			i++
-		case c == ';':
-			tokens = append(tokens, liteToken{kind: liteTokSemi, text: ";"})
-			i++
 		default:
-			tokens = append(tokens, liteToken{kind: liteTokOther})
-			i++
-		}
-	}
-	return tokens
-}
-
-func liteSingleStatementTokens(tokens []liteToken) ([]liteToken, bool) {
-	// Trim leading and trailing semicolons; reject any interior semicolon.
-	start := 0
-	for start < len(tokens) && tokens[start].kind == liteTokSemi {
-		start++
-	}
-	end := len(tokens)
-	for end > start && tokens[end-1].kind == liteTokSemi {
-		end--
-	}
-	stmt := tokens[start:end]
-	for _, tok := range stmt {
-		if tok.kind == liteTokSemi {
-			return nil, false
-		}
-	}
-	return stmt, true
-}
-
-func liteIsKeyword(tok liteToken, kw string) bool {
-	return tok.kind == liteTokWord && !tok.quoted && strings.EqualFold(tok.text, kw)
-}
-
-func liteHasMutatingDoltFunction(tokens []liteToken) bool {
-	for i := 0; i+1 < len(tokens); i++ {
-		if tokens[i].kind == liteTokWord && tokens[i+1].kind == liteTokLParen {
-			if db.IsMutatingDoltFunction(tokens[i].text) {
-				return true
+			switch {
+			case c == '-' && next == '-':
+				state = liteScanLineComment
+				i++
+			case c == '/' && next == '*':
+				state = liteScanBlockComment
+				i++
+			case c == '\'':
+				if endedStatement {
+					return true
+				}
+				seenStatement = true
+				state = liteScanSingleQuote
+			case c == '"':
+				if endedStatement {
+					return true
+				}
+				seenStatement = true
+				state = liteScanDoubleQuote
+			case c == '`':
+				if endedStatement {
+					return true
+				}
+				seenStatement = true
+				state = liteScanBacktick
+			case c == '[':
+				if endedStatement {
+					return true
+				}
+				seenStatement = true
+				state = liteScanBracket
+			case c == ';':
+				if seenStatement {
+					endedStatement = true
+				}
+			case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			default:
+				if endedStatement {
+					return true
+				}
+				seenStatement = true
 			}
 		}
 	}
 	return false
 }
 
-func liteIsReadOnlyTokens(tokens []liteToken) bool {
-	if len(tokens) == 0 {
-		return false
-	}
-	if liteIsKeyword(tokens[0], "SELECT") || liteIsKeyword(tokens[0], "VALUES") {
-		return true
-	}
-	if liteIsKeyword(tokens[0], "EXPLAIN") {
-		idx := 1
-		if idx+1 < len(tokens) && liteIsKeyword(tokens[idx], "QUERY") && liteIsKeyword(tokens[idx+1], "PLAN") {
-			idx += 2
-		}
-		return liteIsReadOnlyTokens(tokens[idx:])
-	}
-	if liteIsKeyword(tokens[0], "WITH") {
-		idx := 1
-		if idx < len(tokens) && liteIsKeyword(tokens[idx], "RECURSIVE") {
-			idx++
-		}
-		for {
-			// CTE name.
-			if idx >= len(tokens) || tokens[idx].kind != liteTokWord {
-				return false
-			}
-			idx++
-			// Optional column list.
-			if idx < len(tokens) && tokens[idx].kind == liteTokLParen {
-				depth := 0
-				for idx < len(tokens) {
-					if tokens[idx].kind == liteTokLParen {
-						depth++
-					} else if tokens[idx].kind == liteTokRParen {
-						depth--
-						if depth == 0 {
-							idx++
-							break
-						}
-					}
-					idx++
-				}
-			}
-			if idx >= len(tokens) || !liteIsKeyword(tokens[idx], "AS") {
-				return false
-			}
-			idx++
-			if idx < len(tokens) && liteIsKeyword(tokens[idx], "NOT") {
-				idx++
-			}
-			if idx < len(tokens) && liteIsKeyword(tokens[idx], "MATERIALIZED") {
-				idx++
-			}
-			if idx >= len(tokens) || tokens[idx].kind != liteTokLParen {
-				return false
-			}
-			depth := 0
-			for idx < len(tokens) {
-				if tokens[idx].kind == liteTokLParen {
-					depth++
-				} else if tokens[idx].kind == liteTokRParen {
-					depth--
-					if depth == 0 {
-						idx++
-						break
-					}
-				}
-				idx++
-			}
-			if depth != 0 {
-				return false
-			}
-			if idx < len(tokens) && tokens[idx].kind == liteTokComma {
-				idx++
-				continue
-			}
-			return idx < len(tokens) && (liteIsKeyword(tokens[idx], "SELECT") || liteIsKeyword(tokens[idx], "VALUES"))
-		}
-	}
-	return false
-}
+var liteMutatingFunctionPattern = regexp.MustCompile(
+	`(?i)\bdolt_(commit|add|reset|merge|branch|checkout|connect_branch|cherry_pick|revert|rebase|tag|remote|push|fetch|pull|clone|gc|config|creds|creds_new|conflicts_resolve)\s*\(`,
+)
 
 func (d *Dialect) ValidateReadQuery(query string) error {
-	stmt, single := liteSingleStatementTokens(liteScanTokens(query))
-	if !single || !liteIsReadOnlyTokens(stmt) {
+	if !liteReadOnlyKeywords[liteLeadingKeyword(query)] {
 		return db.ErrInvalidSQLReadQuery
 	}
-	if liteHasMutatingDoltFunction(stmt) {
+	if liteContainsMultipleStatements(query) {
+		return db.ErrInvalidSQLReadQuery
+	}
+	if liteMutatingFunctionPattern.MatchString(query) {
 		return db.ErrInvalidSQLReadQuery
 	}
 	return nil
 }
 
 func (d *Dialect) ValidateWriteQuery(query string) error {
-	tokens := liteScanTokens(query)
-	stmt, single := liteSingleStatementTokens(tokens)
-	if len(tokens) == 0 || (single && len(stmt) == 0) {
+	keyword := liteLeadingKeyword(query)
+	if keyword == "" {
 		return db.ErrInvalidSQLWriteQuery
 	}
-	if single && liteIsReadOnlyTokens(stmt) {
-		if liteHasMutatingDoltFunction(stmt) {
+	if liteReadOnlyKeywords[keyword] {
+		if liteMutatingFunctionPattern.MatchString(query) {
 			return nil
 		}
 		return db.ErrInvalidSQLWriteQuery

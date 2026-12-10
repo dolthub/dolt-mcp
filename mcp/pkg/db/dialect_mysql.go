@@ -144,24 +144,13 @@ func (d *MySQLDialect) parseSQLQuery(query string) (sqlparser.Statement, error) 
 }
 
 func (d *MySQLDialect) isReadOnlyStatement(stmt sqlparser.Statement) bool {
-	switch s := stmt.(type) {
+	switch stmt.(type) {
 	case sqlparser.SelectStatement:
-		hasInto := false
-		_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
-			if into, ok := node.(*sqlparser.Into); ok && into != nil {
-				hasInto = true
-				return false, nil
-			}
-			return true, nil
-		}, s)
-		return !hasInto
-	case *sqlparser.Show, *sqlparser.OtherRead:
 		return true
-	case *sqlparser.Explain:
-		if s.Analyze || s.Statement == nil {
-			return false
-		}
-		return d.isReadOnlyStatement(s.Statement)
+	case *sqlparser.Show:
+		return true
+	case *sqlparser.Explain, *sqlparser.OtherRead:
+		return true
 	default:
 		return false
 	}
