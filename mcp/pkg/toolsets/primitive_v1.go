@@ -14,11 +14,9 @@ import (
 type ToolFilterConfig struct {
 	// ReadOnly restricts registration to the explicitly maintained read-only tool set.
 	ReadOnly bool
-	// AllowedTools restricts registration to the named tools when provided.
+	// AllowedTools restricts registration to the named tools when non-nil.
+	// Passing a non-nil empty slice fails closed.
 	AllowedTools []string
-	// HasAllowedTools marks the allowlist as explicitly provided even if
-	// AllowedTools is empty, ensuring startup fails closed.
-	HasAllowedTools bool
 }
 
 type PrimitiveToolSetV1 struct {
@@ -122,18 +120,15 @@ func ReadOnlyToolNames() []string {
 	return names
 }
 
-// ParseToolList parses a comma-separated list of tool names, failing closed if
-// the input is empty or contains empty entries.
-func ParseToolList(raw string) ([]string, error) {
-	if strings.TrimSpace(raw) == "" {
+func normalizeToolList(raw []string) ([]string, error) {
+	if len(raw) == 0 {
 		return nil, errors.New("tool allowlist must name at least one tool")
 	}
 
-	parts := strings.Split(raw, ",")
-	seen := make(map[string]bool, len(parts))
-	names := make([]string, 0, len(parts))
-	for _, part := range parts {
-		name := strings.TrimSpace(part)
+	seen := make(map[string]bool, len(raw))
+	names := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		name := strings.TrimSpace(entry)
 		if name == "" {
 			return nil, errors.New("tool allowlist contains an empty tool name")
 		}
@@ -143,6 +138,15 @@ func ParseToolList(raw string) ([]string, error) {
 		}
 	}
 	return names, nil
+}
+
+// ParseToolList parses a comma-separated list of tool names, failing closed if
+// the input is empty or contains empty entries.
+func ParseToolList(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, errors.New("tool allowlist must name at least one tool")
+	}
+	return normalizeToolList(strings.Split(raw, ","))
 }
 
 // NewPrimitiveToolSetV1 constructs a validated PrimitiveToolSetV1 for the given
@@ -160,22 +164,10 @@ func NewPrimitiveToolSetV1(dialect db.Dialect, cfg ToolFilterConfig) (*Primitive
 		readOnlyTools[name] = true
 	}
 
-	if cfg.HasAllowedTools || cfg.AllowedTools != nil {
-		if len(cfg.AllowedTools) == 0 {
-			return nil, errors.New("tool allowlist must name at least one tool")
-		}
-
-		seen := make(map[string]bool, len(cfg.AllowedTools))
-		normalized := make([]string, 0, len(cfg.AllowedTools))
-		for _, rawName := range cfg.AllowedTools {
-			name := strings.TrimSpace(rawName)
-			if name == "" {
-				return nil, errors.New("tool allowlist contains an empty tool name")
-			}
-			if !seen[name] {
-				seen[name] = true
-				normalized = append(normalized, name)
-			}
+	if cfg.AllowedTools != nil {
+		normalized, err := normalizeToolList(cfg.AllowedTools)
+		if err != nil {
+			return nil, err
 		}
 
 		var unknown []string

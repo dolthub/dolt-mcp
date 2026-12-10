@@ -1,8 +1,10 @@
 package postgres
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dolthub/dolt-mcp/mcp/pkg/db"
@@ -30,4 +32,8 @@ func TestPostgresUseDatabaseOnBranch(t *testing.T) {
 	require.Equal(t, `USE "my""db/br""anch";`, postgres.UseDatabaseOnBranch(`my"db`, `br"anch`))
 	require.Equal(t, "", postgres.UseDatabaseOnBranch("", "main"))
 	require.Equal(t, "", postgres.UseDatabaseOnBranch("mydb", ""))
+
+	require.True(t, postgres.IsCheckoutPermissionDenied(&pgconn.PgError{Code: "42501"}))
+	require.False(t, postgres.IsCheckoutPermissionDenied(&pgconn.PgError{Code: "42P01"}))
+	require.False(t, postgres.IsCheckoutPermissionDenied(errors.New("other")))
 }

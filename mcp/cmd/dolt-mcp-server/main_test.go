@@ -196,15 +196,14 @@ func TestResolveToolFilterConfig(t *testing.T) {
 	})
 
 	cases := []struct {
-		name        string
-		set         map[string]bool
-		flagRO      bool
-		flagTools   string
-		env         map[string]string
-		wantRO      bool
-		wantTools   []string
-		wantHasList bool
-		wantErr     bool
+		name      string
+		set       map[string]bool
+		flagRO    bool
+		flagTools string
+		env       map[string]string
+		wantRO    bool
+		wantTools []string
+		wantErr   bool
 	}{
 		{name: "defaults"},
 		{name: "flag read-only", set: map[string]bool{readOnlyFlag: true}, flagRO: true, wantRO: true},
@@ -212,9 +211,9 @@ func TestResolveToolFilterConfig(t *testing.T) {
 		{name: "flag overrides env read-only", set: map[string]bool{readOnlyFlag: true}, flagRO: false, env: map[string]string{envMCPReadOnly: "true"}, wantRO: false},
 		{name: "invalid env read-only", env: map[string]string{envMCPReadOnly: "yes"}, wantErr: true},
 		{name: "empty env read-only", env: map[string]string{envMCPReadOnly: ""}, wantErr: true},
-		{name: "flag tools", set: map[string]bool{toolsFlag: true}, flagTools: "query, list_databases", wantTools: []string{"query", "list_databases"}, wantHasList: true},
-		{name: "env tools", env: map[string]string{envMCPTools: "query,show_tables"}, wantTools: []string{"query", "show_tables"}, wantHasList: true},
-		{name: "flag overrides env tools", set: map[string]bool{toolsFlag: true}, flagTools: "query", env: map[string]string{envMCPTools: "show_tables"}, wantTools: []string{"query"}, wantHasList: true},
+		{name: "flag tools", set: map[string]bool{toolsFlag: true}, flagTools: "query, list_databases", wantTools: []string{"query", "list_databases"}},
+		{name: "env tools", env: map[string]string{envMCPTools: "query,show_tables"}, wantTools: []string{"query", "show_tables"}},
+		{name: "flag overrides env tools", set: map[string]bool{toolsFlag: true}, flagTools: "query", env: map[string]string{envMCPTools: "show_tables"}, wantTools: []string{"query"}},
 		{name: "empty flag tools", set: map[string]bool{toolsFlag: true}, flagTools: "", wantErr: true},
 		{name: "empty env tools", env: map[string]string{envMCPTools: ""}, wantErr: true},
 		{name: "whitespace env tools", env: map[string]string{envMCPTools: " , "}, wantErr: true},
@@ -237,8 +236,8 @@ func TestResolveToolFilterConfig(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if cfg.ReadOnly != tc.wantRO || cfg.HasAllowedTools != tc.wantHasList || !reflect.DeepEqual(cfg.AllowedTools, tc.wantTools) {
-				t.Fatalf("got %+v, want ReadOnly=%v HasAllowedTools=%v AllowedTools=%v", cfg, tc.wantRO, tc.wantHasList, tc.wantTools)
+			if cfg.ReadOnly != tc.wantRO || !reflect.DeepEqual(cfg.AllowedTools, tc.wantTools) {
+				t.Fatalf("got %+v, want ReadOnly=%v AllowedTools=%v", cfg, tc.wantRO, tc.wantTools)
 			}
 		})
 	}
@@ -248,7 +247,7 @@ func TestResolveToolFilterConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected dialect error: %v", err)
 	}
-	_, err = toolsets.NewPrimitiveToolSetV1(mysql, toolsets.ToolFilterConfig{ReadOnly: true, AllowedTools: []string{"query", "exec"}, HasAllowedTools: true})
+	_, err = toolsets.NewPrimitiveToolSetV1(mysql, toolsets.ToolFilterConfig{ReadOnly: true, AllowedTools: []string{"query", "exec"}})
 	if err == nil || !strings.Contains(err.Error(), "exec") {
 		t.Fatalf("expected read-only conflict error, got %v", err)
 	}
@@ -257,7 +256,7 @@ func TestResolveToolFilterConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected dialect error: %v", err)
 	}
-	_, err = toolsets.NewPrimitiveToolSetV1(lite, toolsets.ToolFilterConfig{AllowedTools: []string{"list_databases"}, HasAllowedTools: true})
+	_, err = toolsets.NewPrimitiveToolSetV1(lite, toolsets.ToolFilterConfig{AllowedTools: []string{"list_databases"}})
 	if err == nil || !strings.Contains(err.Error(), "list_databases") {
 		t.Fatalf("expected unsupported dialect tool error, got %v", err)
 	}

@@ -197,14 +197,12 @@ func resolveToolFilterConfig(set map[string]bool, lookupEnv func(string) (string
 			return cfg, fmt.Errorf("invalid --%s value: %w", toolsFlag, err)
 		}
 		cfg.AllowedTools = parsed
-		cfg.HasAllowedTools = true
 	} else if raw, ok := lookupEnv(envMCPTools); ok {
 		parsed, err := toolsets.ParseToolList(raw)
 		if err != nil {
 			return cfg, fmt.Errorf("invalid %s value: %w", envMCPTools, err)
 		}
 		cfg.AllowedTools = parsed
-		cfg.HasAllowedTools = true
 	}
 
 	return cfg, nil

@@ -4,14 +4,17 @@
 package postgres
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/dolthub/dolt-mcp/mcp/pkg/db"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	pganalyze "github.com/pganalyze/pg_query_go/v6"
 	pg_query "github.com/wasilibs/go-pgquery"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 func init() {
@@ -126,6 +129,16 @@ func (d *Dialect) UseDatabaseOnBranch(database, branch string) string {
 	return fmt.Sprintf("USE %s;", d.QuoteIdentifier(database+"/"+branch))
 }
 
+// IsCheckoutPermissionDenied reports whether err is a PostgreSQL insufficient
+// privilege error (SQLSTATE 42501) denying execution of dolt_checkout.
+func (d *Dialect) IsCheckoutPermissionDenied(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "42501"
+	}
+	return false
+}
+
 func (d *Dialect) ShowTablesQuery() string {
 	return "SHOW TABLES;"
 }
@@ -153,14 +166,72 @@ func (d *Dialect) parseSQLQuery(query string) (*pganalyze.ParseResult, error) {
 	return pg_query.Parse(query)
 }
 
+func pgContainsUnsafeReadNode(msg protoreflect.Message) bool {
+	if !msg.IsValid() {
+		return false
+	}
+
+	switch n := msg.Interface().(type) {
+	case *pganalyze.InsertStmt, *pganalyze.UpdateStmt, *pganalyze.DeleteStmt, *pganalyze.MergeStmt, *pganalyze.IntoClause:
+		return true
+	case *pganalyze.FuncCall:
+		if len(n.Funcname) > 0 {
+			last := n.Funcname[len(n.Funcname)-1].GetString_().GetSval()
+			if db.IsMutatingDoltFunction(last) {
+				return true
+			}
+		}
+	}
+
+	unsafe := false
+	msg.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		if fd.IsMap() || fd.Kind() != protoreflect.MessageKind {
+			return true
+		}
+		if fd.IsList() {
+			list := v.List()
+			for i := 0; i < list.Len(); i++ {
+				if pgContainsUnsafeReadNode(list.Get(i).Message()) {
+					unsafe = true
+					return false
+				}
+			}
+			return true
+		}
+		if pgContainsUnsafeReadNode(v.Message()) {
+			unsafe = true
+			return false
+		}
+		return true
+	})
+	return unsafe
+}
+
 func (d *Dialect) isReadOnlyStatement(result *pganalyze.ParseResult) bool {
-	if len(result.Stmts) == 0 {
+	if len(result.Stmts) != 1 || result.Stmts[0].Stmt == nil {
 		return false
 	}
 	node := result.Stmts[0].Stmt
-	return node.GetSelectStmt() != nil ||
-		node.GetVariableShowStmt() != nil ||
-		node.GetExplainStmt() != nil
+	switch {
+	case node.GetSelectStmt() != nil, node.GetVariableShowStmt() != nil:
+		return !pgContainsUnsafeReadNode(node.ProtoReflect())
+	case node.GetExplainStmt() != nil:
+		exp := node.GetExplainStmt()
+		for _, opt := range exp.Options {
+			if def := opt.GetDefElem(); def != nil && strings.EqualFold(def.Defname, "analyze") {
+				return false
+			}
+		}
+		if exp.Query == nil {
+			return false
+		}
+		if exp.Query.GetSelectStmt() == nil && exp.Query.GetVariableShowStmt() == nil {
+			return false
+		}
+		return !pgContainsUnsafeReadNode(exp.Query.ProtoReflect())
+	default:
+		return false
+	}
 }
 
 func (d *Dialect) ValidateReadQuery(query string) error {

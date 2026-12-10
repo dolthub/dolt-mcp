@@ -22,14 +22,7 @@ import (
 func startFilteredMCPServer(t *testing.T, base db.Config, cfg toolsets.ToolFilterConfig) *TestClient {
 	t.Helper()
 
-	// Copy only exported fields so embedded dialects open an independent handle.
-	config := db.Config{
-		DSN: base.DSN, Host: base.Host, User: base.User, Password: base.Password,
-		DatabaseName: base.DatabaseName, Port: base.Port, ParseTime: base.ParseTime,
-		MultiStatements: base.MultiStatements, TLS: base.TLS, TLSCAFile: base.TLSCAFile,
-		DialectType: base.DialectType, Path: base.Path, CommitName: base.CommitName,
-		CommitEmail: base.CommitEmail, BusyTimeout: base.BusyTimeout,
-	}
+	config := base.Clone()
 
 	dialect, err := db.NewDialect(config.DialectType)
 	require.NoError(t, err)
@@ -117,13 +110,30 @@ func testReadOnlyModeFiltering(s *testSuite, testBranchName string) {
 	})
 	require.NoError(s.t, err)
 	require.False(s.t, res.IsError)
+
+	// Verify database-qualified table names still resolve against the target
+	// branch when DOLT_CHECKOUT is permitted (not silently against main).
+	if s.dialectType == db.DialectMySQL {
+		_, err := s.testDb.ExecContext(ctx, "INSERT INTO `people` VALUES (999, 'BranchOnly', 'User');")
+		require.NoError(s.t, err)
+		require.NoError(s.t, s.addAndCommitChanges("add branch-only row"))
+
+		qualRes, err := callTool(ctx, client, tools.QueryToolName, map[string]any{
+			tools.WorkingDatabaseCallToolArgumentName: mcpTestDatabaseName,
+			tools.WorkingBranchCallToolArgumentName:   testBranchName,
+			tools.QueryCallToolArgumentName:           fmt.Sprintf("SELECT * FROM `%s`.`people` WHERE id = 999;", mcpTestDatabaseName),
+		})
+		require.NoError(s.t, err)
+		qualText, err := resultToString(qualRes)
+		require.NoError(s.t, err)
+		require.Contains(s.t, qualText, "BranchOnly")
+	}
 }
 
 func testAllowlistModeFiltering(s *testSuite, testBranchName string) {
 	ctx := context.Background()
 	client := startFilteredMCPServer(s.t, s.mcpServer.DBConfig(), toolsets.ToolFilterConfig{
-		AllowedTools:    []string{tools.QueryToolName, tools.SelectActiveBranchToolName},
-		HasAllowedTools: true,
+		AllowedTools: []string{tools.QueryToolName, tools.SelectActiveBranchToolName},
 	})
 
 	require.Equal(s.t, []string{tools.QueryToolName, tools.SelectActiveBranchToolName}, listToolNames(s.t, ctx, client))
@@ -199,6 +209,15 @@ func testSelectOnlyUserReadsBranchesWithoutExecute(s *testSuite, testBranchName 
 		{tools.DescribeTableToolName, "first_name", baseArgs(tools.TableCallToolArgumentName, "people")},
 		{tools.ListDoltCommitsToolName, "seed test database", baseArgs()},
 		{tools.ListDoltDiffChangesInWorkingSetToolName, "commit_hash", baseArgs()},
+		{tools.ListDoltDiffChangesByTableNameToolName, "from_commit", baseArgs(
+			tools.TableCallToolArgumentName, "people",
+			tools.HashOfFromCommitCallToolArgumentName, "HEAD~1",
+			tools.HashOfToCommitCallToolArgumentName, "HEAD",
+		)},
+		{tools.ListDoltDiffChangesInDateRangeToolName, "commit_hash", baseArgs(
+			tools.StartDateCallToolArgumentName, "2000-01-01",
+			tools.EndDateCallToolArgumentName, "2100-01-01",
+		)},
 		{tools.GetDoltMergeStatusToolName, "is_merging", baseArgs()},
 	}
 	for _, tc := range checks {

@@ -36,6 +36,13 @@ type Config struct {
 	embeddedDB *sql.DB
 }
 
+// Clone returns a copy of the Config without sharing any opened embedded
+// database handle.
+func (c Config) Clone() Config {
+	c.embeddedDB = nil
+	return c
+}
+
 // Validate checks that the Config has what its dialect needs to connect.
 func (c *Config) Validate() error {
 	dialect, err := NewDialect(c.DialectType)

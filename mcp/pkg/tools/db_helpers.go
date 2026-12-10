@@ -62,28 +62,42 @@ func NewDatabaseTransactionUsingDatabaseOnBranch(ctx context.Context, config db.
 }
 
 // NewReadOnlyDatabaseTransactionUsingDatabaseOnBranch opens a transaction on
-// the specified database and branch without invoking a stored procedure when
-// the dialect supports combined database/branch selection (for example,
-// USE `db/branch`). This allows SELECT-only users without EXECUTE privileges
-// to read any branch. Dialects without combined selection fall back to
-// NewDatabaseTransactionUsingDatabaseOnBranch.
+// the specified database and branch. It first uses DOLT_CHECKOUT so
+// database-qualified table references resolve against the checked-out branch.
+// If DOLT_CHECKOUT is denied by database privileges (for example, a SELECT-only
+// user without EXECUTE), it falls back to selecting the branch via
+// BranchDatabaseSelector (for example, USE `db/branch`).
 func NewReadOnlyDatabaseTransactionUsingDatabaseOnBranch(ctx context.Context, config db.Config, dialect db.Dialect, database, branch string) (db.DatabaseTransaction, error) {
-	if selector, ok := dialect.(db.BranchDatabaseSelector); ok {
-		if useStmt := selector.UseDatabaseOnBranch(database, branch); useStmt != "" {
-			tx, err := db.NewDatabaseTransaction(ctx, config)
-			if err != nil {
-				return nil, err
-			}
-
-			err = tx.ExecContext(ctx, useStmt)
-			if err != nil {
-				tx.Rollback(ctx)
-				return nil, err
-			}
-
-			return tx, nil
-		}
+	tx, err := NewDatabaseTransactionUsingDatabase(ctx, config, dialect, database)
+	if err != nil {
+		return nil, err
 	}
 
-	return NewDatabaseTransactionUsingDatabaseOnBranch(ctx, config, dialect, database, branch)
+	err = tx.ExecContext(ctx, dialect.CallProcedure(db.DoltCheckout, branch))
+	if err == nil {
+		return tx, nil
+	}
+	tx.Rollback(ctx)
+
+	selector, ok := dialect.(db.BranchDatabaseSelector)
+	if !ok || !selector.IsCheckoutPermissionDenied(err) {
+		return nil, err
+	}
+
+	useStmt := selector.UseDatabaseOnBranch(database, branch)
+	if useStmt == "" {
+		return nil, err
+	}
+
+	tx, err = db.NewDatabaseTransaction(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+
+	if err = tx.ExecContext(ctx, useStmt); err != nil {
+		tx.Rollback(ctx)
+		return nil, err
+	}
+
+	return tx, nil
 }

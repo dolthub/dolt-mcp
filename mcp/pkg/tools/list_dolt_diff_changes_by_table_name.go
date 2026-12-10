@@ -161,5 +161,5 @@ func RegisterListDoltDiffChangesByTableNameTool(server pkg.Server) {
 }
 
 func quoteSQLStringLiteral(dialect db.Dialect, value string) string {
-	return fmt.Sprintf("'%s'", escapeSQLStringLiteral(dialect, value))
+	return fmt.Sprintf("'%s'", db.EscapeDialectStringLiteral(dialect, value))
 }

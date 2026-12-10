@@ -78,7 +78,7 @@ func RegisterRunDoltTestsTool(server pkg.Server) {
 			query = "SELECT * FROM dolt_test_run()"
 		} else {
 			// Arguments to dolt_test_run are string literals; escape quotes and MySQL backslashes.
-			query = fmt.Sprintf("SELECT * FROM dolt_test_run('%s')", escapeSQLStringLiteral(dialect, target))
+			query = fmt.Sprintf("SELECT * FROM dolt_test_run('%s')", db.EscapeDialectStringLiteral(dialect, target))
 		}
 
 		var formatted string

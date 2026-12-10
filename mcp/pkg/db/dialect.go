@@ -99,11 +99,19 @@ type ConfigValidator interface {
 	ValidateConfig(c Config) error
 }
 
-// BranchDatabaseSelector is implemented by dialects that can select a database
-// and branch in a single statement without calling a stored procedure (for
-// example, USE `db/branch`).
+// BranchDatabaseSelector is implemented by dialects that can fall back to
+// selecting a database and branch in a single statement (for example,
+// USE `db/branch`) when invoking DOLT_CHECKOUT is denied by database privileges.
 type BranchDatabaseSelector interface {
 	UseDatabaseOnBranch(database, branch string) string
+	IsCheckoutPermissionDenied(err error) bool
+}
+
+// StringLiteralEscaper is implemented by dialects whose single-quoted string
+// literal escaping differs from standard SQL (for example, MySQL backslash
+// escaping).
+type StringLiteralEscaper interface {
+	EscapeStringLiteral(s string) string
 }
 
 // DialectFactory constructs a new Dialect instance.
@@ -157,4 +165,53 @@ func NewDialect(dt DialectType) (Dialect, error) {
 // literal.
 func EscapeStringLiteral(s string) string {
 	return strings.ReplaceAll(s, "'", "''")
+}
+
+// EscapeDialectStringLiteral escapes s for use inside a single-quoted SQL
+// string literal according to d, defaulting to EscapeStringLiteral.
+func EscapeDialectStringLiteral(d Dialect, s string) string {
+	if esc, ok := d.(StringLiteralEscaper); ok {
+		return esc.EscapeStringLiteral(s)
+	}
+	return EscapeStringLiteral(s)
+}
+
+var readOnlyDoltFunctions = map[string]bool{
+	"dolt_version":                         true,
+	"dolt_hashof":                          true,
+	"dolt_hashof_table":                    true,
+	"dolt_hashof_db":                       true,
+	"dolt_merge_base":                      true,
+	"dolt_diff":                            true,
+	"dolt_diff_summary":                    true,
+	"dolt_diff_stat":                       true,
+	"dolt_schema_diff":                     true,
+	"dolt_patch":                           true,
+	"dolt_log":                             true,
+	"dolt_test_run":                        true,
+	"dolt_preview_merge_conflicts":         true,
+	"dolt_preview_merge_conflicts_summary": true,
+	"dolt_query_diff":                      true,
+	"dolt_reflog":                          true,
+	"dolt_branch_status":                   true,
+}
+
+// IsMutatingDoltFunction reports whether a dolt_* SQL function name should be
+// treated as potentially mutating. Only explicitly allowlisted read-only
+// dolt_* functions (and per-table diff/history functions) are permitted in
+// read-only queries.
+func IsMutatingDoltFunction(name string) bool {
+	lower := strings.ToLower(name)
+	if !strings.HasPrefix(lower, "dolt_") {
+		return false
+	}
+	if readOnlyDoltFunctions[lower] {
+		return false
+	}
+	if strings.HasPrefix(lower, "dolt_diff_") ||
+		strings.HasPrefix(lower, "dolt_commit_diff_") ||
+		strings.HasPrefix(lower, "dolt_history_") {
+		return false
+	}
+	return true
 }

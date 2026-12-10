@@ -101,8 +101,8 @@ func RegisterListDoltDiffChangesInDateRangeTool(server pkg.Server) {
 			ctx,
 			fmt.Sprintf(
 				ListDoltDiffChangesInDateRangeToolSQLQueryFormatString,
-				escapeSQLStringLiteral(dialect, startDate),
-				escapeSQLStringLiteral(dialect, endDate),
+				db.EscapeDialectStringLiteral(dialect, startDate),
+				db.EscapeDialectStringLiteral(dialect, endDate),
 			),
 			db.ResultFormatMarkdown,
 		)

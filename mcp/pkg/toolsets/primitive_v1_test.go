@@ -139,8 +139,8 @@ func TestNewPrimitiveToolSetV1(t *testing.T) {
 	}{
 		{"default", mysql, ToolFilterConfig{}, allNames},
 		{"read-only", mysql, ToolFilterConfig{ReadOnly: true}, roNames},
-		{"allowlist", mysql, ToolFilterConfig{AllowedTools: []string{"query", "exec"}, HasAllowedTools: true}, []string{"exec", "query"}},
-		{"read-only subset", mysql, ToolFilterConfig{ReadOnly: true, AllowedTools: []string{"query", "show_tables"}, HasAllowedTools: true}, []string{"query", "show_tables"}},
+		{"allowlist", mysql, ToolFilterConfig{AllowedTools: []string{"query", "exec"}}, []string{"exec", "query"}},
+		{"read-only subset", mysql, ToolFilterConfig{ReadOnly: true, AllowedTools: []string{"query", "show_tables"}}, []string{"query", "show_tables"}},
 	}
 	for _, tc := range validCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,12 +163,11 @@ func TestNewPrimitiveToolSetV1(t *testing.T) {
 		cfg     ToolFilterConfig
 		wantSub string
 	}{
-		{"empty explicit allowlist", mysql, ToolFilterConfig{HasAllowedTools: true}, "at least one"},
 		{"empty non-nil slice", mysql, ToolFilterConfig{AllowedTools: []string{}}, "at least one"},
 		{"blank entry", mysql, ToolFilterConfig{AllowedTools: []string{"query", " "}}, "empty tool name"},
-		{"unknown tool", mysql, ToolFilterConfig{AllowedTools: []string{"query", "bogus"}, HasAllowedTools: true}, "bogus"},
-		{"read-only with write tool", mysql, ToolFilterConfig{ReadOnly: true, AllowedTools: []string{"query", "exec"}, HasAllowedTools: true}, "exec"},
-		{"dialect unsupported tool", restricted, ToolFilterConfig{AllowedTools: []string{"query", "list_databases"}, HasAllowedTools: true}, "list_databases"},
+		{"unknown tool", mysql, ToolFilterConfig{AllowedTools: []string{"query", "bogus"}}, "bogus"},
+		{"read-only with write tool", mysql, ToolFilterConfig{ReadOnly: true, AllowedTools: []string{"query", "exec"}}, "exec"},
+		{"dialect unsupported tool", restricted, ToolFilterConfig{AllowedTools: []string{"query", "list_databases"}}, "list_databases"},
 	}
 	for _, tc := range errCases {
 		t.Run(tc.name, func(t *testing.T) {

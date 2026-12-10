@@ -3,6 +3,7 @@ package db
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -21,6 +22,7 @@ type MySQLDialect struct {
 var (
 	_ Dialect                = &MySQLDialect{}
 	_ BranchDatabaseSelector = &MySQLDialect{}
+	_ StringLiteralEscaper   = &MySQLDialect{}
 )
 
 func NewMySQLDialect() *MySQLDialect {
@@ -91,14 +93,16 @@ func (d *MySQLDialect) QuoteIdentifier(name string) string {
 	return fmt.Sprintf("`%s`", strings.ReplaceAll(name, "`", "``"))
 }
 
-func escapeMySQLStringLiteral(s string) string {
+// EscapeStringLiteral escapes backslashes and single quotes for MySQL string
+// literals.
+func (d *MySQLDialect) EscapeStringLiteral(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), "'", "''")
 }
 
 func (d *MySQLDialect) CallProcedure(proc DoltProcedure, args ...string) string {
 	quotedArgs := make([]string, len(args))
 	for i, arg := range args {
-		quotedArgs[i] = fmt.Sprintf("'%s'", escapeMySQLStringLiteral(arg))
+		quotedArgs[i] = fmt.Sprintf("'%s'", d.EscapeStringLiteral(arg))
 	}
 	return fmt.Sprintf("CALL %s(%s);", string(proc), strings.Join(quotedArgs, ", "))
 }
@@ -114,6 +118,16 @@ func (d *MySQLDialect) UseDatabaseOnBranch(database, branch string) string {
 	return fmt.Sprintf("USE %s;", d.QuoteIdentifier(database+"/"+branch))
 }
 
+// IsCheckoutPermissionDenied reports whether err is a MySQL/Dolt privilege
+// error denying execution of DOLT_CHECKOUT (error 1142 or 1370).
+func (d *MySQLDialect) IsCheckoutPermissionDenied(err error) bool {
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) {
+		return mysqlErr.Number == 1142 || mysqlErr.Number == 1370
+	}
+	return false
+}
+
 func (d *MySQLDialect) ShowTablesQuery() string {
 	return "SHOW TABLES;"
 }
@@ -127,7 +141,7 @@ func (d *MySQLDialect) DescribeTableQuery(table string) string {
 }
 
 func (d *MySQLDialect) HashOfFunction(ref string) string {
-	return fmt.Sprintf("HASHOF('%s')", escapeMySQLStringLiteral(ref))
+	return fmt.Sprintf("HASHOF('%s')", d.EscapeStringLiteral(ref))
 }
 
 func (d *MySQLDialect) ListTableDiffChangesQuery(table, fromExpr, toExpr string) string {
@@ -144,13 +158,24 @@ func (d *MySQLDialect) parseSQLQuery(query string) (sqlparser.Statement, error) 
 }
 
 func (d *MySQLDialect) isReadOnlyStatement(stmt sqlparser.Statement) bool {
-	switch stmt.(type) {
+	switch s := stmt.(type) {
 	case sqlparser.SelectStatement:
+		hasInto := false
+		_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+			if into, ok := node.(*sqlparser.Into); ok && into != nil {
+				hasInto = true
+				return false, nil
+			}
+			return true, nil
+		}, s)
+		return !hasInto
+	case *sqlparser.Show, *sqlparser.OtherRead:
 		return true
-	case *sqlparser.Show:
-		return true
-	case *sqlparser.Explain, *sqlparser.OtherRead:
-		return true
+	case *sqlparser.Explain:
+		if s.Analyze || s.Statement == nil {
+			return false
+		}
+		return d.isReadOnlyStatement(s.Statement)
 	default:
 		return false
 	}
