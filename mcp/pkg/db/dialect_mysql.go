@@ -160,15 +160,29 @@ func (d *MySQLDialect) parseSQLQuery(query string) (sqlparser.Statement, error) 
 func (d *MySQLDialect) isReadOnlyStatement(stmt sqlparser.Statement) bool {
 	switch s := stmt.(type) {
 	case sqlparser.SelectStatement:
-		hasInto := false
+		unsafe := false
 		_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
-			if into, ok := node.(*sqlparser.Into); ok && into != nil {
-				hasInto = true
-				return false, nil
+			switch n := node.(type) {
+			case *sqlparser.Into:
+				if n != nil {
+					unsafe = true
+					return false, nil
+				}
+			case *sqlparser.SetOp:
+				// SetOp.walkSubtree does not visit node.Into, so inspect it directly.
+				if n != nil && n.Into != nil {
+					unsafe = true
+					return false, nil
+				}
+			case *sqlparser.FuncExpr:
+				if n != nil && IsMutatingDoltFunction(n.Name.Lowered()) {
+					unsafe = true
+					return false, nil
+				}
 			}
 			return true, nil
 		}, s)
-		return !hasInto
+		return !unsafe
 	case *sqlparser.Show, *sqlparser.OtherRead:
 		return true
 	case *sqlparser.Explain:
