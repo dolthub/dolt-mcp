@@ -41,6 +41,7 @@ func TestDoltLiteDialectSQLGeneration(t *testing.T) {
 
 	require.Equal(t, `"my""table"`, d.QuoteIdentifier(`my"table`))
 	require.Equal(t, "", d.UseDatabase("anything"))
+	require.Equal(t, "", d.UseDatabaseOnBranch("anything", "main"))
 	require.Contains(t, d.ShowTablesQuery(), "sqlite_schema")
 	require.Contains(t, d.ShowCreateTableQuery("people"), "name = 'people'")
 	require.Contains(t, d.DescribeTableQuery("people"), "pragma_table_info('people')")

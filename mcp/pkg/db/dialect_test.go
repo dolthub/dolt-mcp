@@ -43,3 +43,12 @@ func TestMySQLDiffTableIdentifiersAndRefsAreEscaped(t *testing.T) {
 	require.Equal(t, "HASHOF('a''b')", mysql.HashOfFunction("a'b"))
 	require.Equal(t, "CALL DOLT_BRANCH('a''b');", mysql.CallProcedure(DoltBranch, "a'b"))
 }
+
+func TestMySQLUseDatabaseOnBranch(t *testing.T) {
+	mysql := NewMySQLDialect()
+	require.Equal(t, "USE `mydb/main`;", mysql.UseDatabaseOnBranch("mydb", "main"))
+	require.Equal(t, "USE `mydb/feature/sub`;", mysql.UseDatabaseOnBranch("mydb", "feature/sub"))
+	require.Equal(t, "USE `my``db/br``anch`;", mysql.UseDatabaseOnBranch("my`db", "br`anch"))
+	require.Equal(t, "", mysql.UseDatabaseOnBranch("", "main"))
+	require.Equal(t, "", mysql.UseDatabaseOnBranch("mydb", ""))
+}

@@ -22,3 +22,12 @@ func TestPostgresDiffTableIdentifiersAndRefsAreEscaped(t *testing.T) {
 	require.Equal(t, "HASHOF('a''b')", postgres.HashOfFunction("a'b"))
 	require.Equal(t, "SELECT dolt_branch('a''b');", postgres.CallProcedure(db.DoltBranch, "a'b"))
 }
+
+func TestPostgresUseDatabaseOnBranch(t *testing.T) {
+	postgres := NewDialect()
+	require.Equal(t, `USE "mydb/main";`, postgres.UseDatabaseOnBranch("mydb", "main"))
+	require.Equal(t, `USE "mydb/feature/sub";`, postgres.UseDatabaseOnBranch("mydb", "feature/sub"))
+	require.Equal(t, `USE "my""db/br""anch";`, postgres.UseDatabaseOnBranch(`my"db`, `br"anch`))
+	require.Equal(t, "", postgres.UseDatabaseOnBranch("", "main"))
+	require.Equal(t, "", postgres.UseDatabaseOnBranch("mydb", ""))
+}

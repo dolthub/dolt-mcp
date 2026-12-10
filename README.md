@@ -325,10 +325,25 @@ Everything else (39 tools) works, including the `dolt_tests` tools, merge status
 - `--commit-name`: Author name for Dolt commits (`--doltlite` only, recommended)
 - `--commit-email`: Author email for Dolt commits (`--doltlite` only, recommended)
 - `--doltlite-busy-timeout`: How long DoltLite waits for a conflicting lock (default `5s`; `0` disables waiting)
+- `--read-only`: Register only read-only tools. Can also be set via `MCP_READ_ONLY=true`.
+- `--tools`: Comma-separated allowlist of tools to register (for example, `--tools query,list_databases,show_tables`). Can also be set via `MCP_TOOLS`.
+
+### Tool Access Control (Read-Only Mode & Allowlist)
+
+By default, the server registers every tool supported by the selected dialect. To limit which tools clients can discover and invoke:
+
+- **Read-only mode (`--read-only` / `MCP_READ_ONLY=true`)**: Registers only the explicitly maintained set of non-mutating tools (`list_databases`, `select_version`, `list_dolt_branches`, `list_dolt_remotes`, `select_active_branch`, `show_tables`, `show_create_table`, `describe_table`, `query`, `list_dolt_commits`, `list_dolt_diff_changes_in_working_set`, `list_dolt_diff_changes_by_table_name`, `list_dolt_diff_changes_in_date_range`, `get_dolt_merge_status`, `show_processlist`, `run_dolt_tests`), filtered by dialect support.
+- **Explicit allowlist (`--tools` / `MCP_TOOLS`)**: Registers only the named tools. When combined with `--read-only`, every listed tool must belong to the read-only set.
+- **Fail closed at startup**: The server refuses to start if the allowlist is empty, names an unknown tool, names a tool unsupported by the active dialect, names a write tool while `--read-only` is enabled, or if `MCP_READ_ONLY` is not `true`/`false`.
+- **Single registration boundary**: Unregistered tools never appear in `tools/list`, and direct `tools/call` requests for them fail as unknown tools.
+
+Read-only branch-scoped tools select branches with `USE \`<database>/<branch>\`` (or `USE "<database>/<branch>"` on DoltgreSQL) rather than `CALL DOLT_CHECKOUT(...)`, so a database user with only `SELECT` privileges (and no `EXECUTE` privilege) can read any branch. Tool registration limits complement database privileges and do not replace them; pair `--read-only` with a read-only database user in production.
 
 ### Environment Variables
 
 - `DOLT_PASSWORD`: Set the password for Dolt server authentication
+- `MCP_READ_ONLY`: Set to `true` to register only read-only tools (`--read-only` takes precedence)
+- `MCP_TOOLS`: Comma-separated allowlist of tools to register (`--tools` takes precedence)
 
 ### Docker Environment Variables
 
@@ -345,6 +360,8 @@ When using Docker, you can configure the server using environment variables:
 - `MCP_DIALECT`: SQL dialect: `dolt` (MySQL-compatible), `doltgres` (PostgreSQL-compatible), or `doltlite` (embedded, requires the `-doltlite` image variant). Default: `dolt` (`doltlite` in the `-doltlite` images)
 - `MCP_MODE`: Server mode: `http` or `stdio` (default: stdio)
 - `MCP_PORT`: HTTP server port (default: 8080, HTTP mode only)
+- `MCP_READ_ONLY`: Set to `true` to register only read-only tools
+- `MCP_TOOLS`: Comma-separated allowlist of tools to register
 
 #### DoltLite Only (`dolthub/dolt-mcp:<version>-doltlite` images)
 - `DOLT_DB_FILE`: Path to the DoltLite database file inside the container (default: `/data/doltlite.db`); mount a volume at `/data` to persist it

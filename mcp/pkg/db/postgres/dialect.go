@@ -116,6 +116,13 @@ func (d *Dialect) UseDatabase(database string) string {
 	return fmt.Sprintf("USE %s;", d.QuoteIdentifier(database))
 }
 
+func (d *Dialect) UseDatabaseOnBranch(database, branch string) string {
+	if database == "" || branch == "" {
+		return ""
+	}
+	return fmt.Sprintf("USE %s;", d.QuoteIdentifier(database+"/"+branch))
+}
+
 func (d *Dialect) ShowTablesQuery() string {
 	return "SHOW TABLES;"
 }

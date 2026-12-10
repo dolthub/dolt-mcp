@@ -26,6 +26,7 @@ func TestReadOnlyToolAnnotations(t *testing.T) {
 		{"get_dolt_merge_status", NewGetDoltMergeStatusTool},
 		{"select_active_branch", NewSelectActiveBranchTool},
 		{"select_version", NewSelectVersionTool},
+		{"run_dolt_tests", NewRunDoltTestsTool},
 	}
 
 	for _, tc := range cases {
@@ -108,6 +109,8 @@ func TestWriteToolAnnotations(t *testing.T) {
 		{"create_database", NewCreateDatabaseTool, false, false, true, false},
 		{"drop_database", NewDropDatabaseTool, false, true, true, false},
 		{"create_dolt_commit", NewCreateDoltCommitTool, false, false, true, false},
+		{"add_dolt_test", NewAddDoltTestTool, false, false, true, false},
+		{"remove_dolt_test", NewRemoveDoltTestTool, false, true, true, false},
 	}
 
 	for _, tc := range cases {

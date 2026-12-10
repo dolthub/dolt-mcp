@@ -213,4 +213,9 @@ func TestTools(t *testing.T) {
 		RunTest(t, "TestInvalidArguments", testRemoveDoltTestToolInvalidArguments)
 		RunTestWithSetupSQL(t, "TestRemoveSuccess", testRemoveDoltTestSetupSQL, testRemoveDoltTestToolSuccess)
 	})
+	t.Run("TestToolFiltering", func(t *testing.T) {
+		RunTest(t, "TestReadOnlyModeFiltering", testReadOnlyModeFiltering)
+		RunTest(t, "TestAllowlistModeFiltering", testAllowlistModeFiltering)
+		RunTest(t, "TestSelectOnlyUserReadsBranchesWithoutExecute", testSelectOnlyUserReadsBranchesWithoutExecute)
+	})
 }

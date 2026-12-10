@@ -59,6 +59,10 @@ type Dialect interface {
 	// UseDatabase returns a statement selecting the given database, or ""
 	// when the dialect has no database selection (single-database engines).
 	UseDatabase(database string) string
+	// UseDatabaseOnBranch returns a statement selecting the given database and
+	// branch without invoking a stored procedure, or "" when the dialect does
+	// not support combined database/branch selection.
+	UseDatabaseOnBranch(database, branch string) string
 
 	// Schema inspection statements, which have no common syntax across engines.
 	ShowTablesQuery() string

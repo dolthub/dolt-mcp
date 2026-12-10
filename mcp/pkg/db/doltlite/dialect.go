@@ -177,6 +177,10 @@ func (d *Dialect) UseDatabase(_ string) string {
 	return ""
 }
 
+func (d *Dialect) UseDatabaseOnBranch(_, _ string) string {
+	return ""
+}
+
 func (d *Dialect) ShowTablesQuery() string {
 	return "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;"
 }

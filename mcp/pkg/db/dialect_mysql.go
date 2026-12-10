@@ -100,6 +100,13 @@ func (d *MySQLDialect) UseDatabase(database string) string {
 	return fmt.Sprintf("USE %s;", d.QuoteIdentifier(database))
 }
 
+func (d *MySQLDialect) UseDatabaseOnBranch(database, branch string) string {
+	if database == "" || branch == "" {
+		return ""
+	}
+	return fmt.Sprintf("USE %s;", d.QuoteIdentifier(database+"/"+branch))
+}
+
 func (d *MySQLDialect) ShowTablesQuery() string {
 	return "SHOW TABLES;"
 }

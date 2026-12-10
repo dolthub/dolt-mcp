@@ -66,7 +66,7 @@ func RegisterRunDoltTestsTool(server pkg.Server) {
 		dialect := server.Dialect()
 		config := server.DBConfig()
 		var tx db.DatabaseTransaction
-		tx, err = NewDatabaseTransactionUsingDatabaseOnBranch(ctx, config, dialect, workingDatabase, workingBranch)
+		tx, err = NewReadOnlyDatabaseTransactionUsingDatabaseOnBranch(ctx, config, dialect, workingDatabase, workingBranch)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
