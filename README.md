@@ -337,7 +337,7 @@ By default, the server registers every tool supported by the selected dialect. T
 - **Fail closed at startup**: The server refuses to start if the allowlist is empty, names an unknown tool, names a tool unsupported by the active dialect, names a write tool while `--read-only` is enabled, or if `MCP_READ_ONLY` is not `true`/`false`.
 - **Single registration boundary**: Unregistered tools never appear in `tools/list`, and direct `tools/call` requests for them fail as unknown tools.
 
-Read-only branch-scoped tools select branches with `USE \`<database>/<branch>\`` (or `USE "<database>/<branch>"` on DoltgreSQL) rather than `CALL DOLT_CHECKOUT(...)`, so a database user with only `SELECT` privileges (and no `EXECUTE` privilege) can read any branch. Tool registration limits complement database privileges and do not replace them; pair `--read-only` with a read-only database user in production.
+Read-only branch-scoped tools select branches with ``USE `<database>/<branch>` `` (or `USE "<database>/<branch>"` on DoltgreSQL) rather than `CALL DOLT_CHECKOUT(...)`, so a database user with only `SELECT` privileges (and no `EXECUTE` privilege) can read any branch. Tool registration limits complement database privileges and do not replace them; pair `--read-only` with a read-only database user in production when running against Dolt or DoltgreSQL (embedded DoltLite does not have SQL user privileges).
 
 ### Environment Variables
 

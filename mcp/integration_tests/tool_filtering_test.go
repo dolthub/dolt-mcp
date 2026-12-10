@@ -167,6 +167,14 @@ func testSelectOnlyUserReadsBranchesWithoutExecute(s *testSuite, testBranchName 
 	roConfig := s.mcpServer.DBConfig()
 	roConfig.User = roUser
 	roConfig.Password = roPassword
+
+	// Confirm the database actually denies CALL DOLT_CHECKOUT for this SELECT-only user.
+	roTx, err := db.NewDatabaseTransaction(ctx, roConfig)
+	require.NoError(s.t, err)
+	require.NoError(s.t, roTx.ExecContext(ctx, s.dialect.UseDatabase(mcpTestDatabaseName)))
+	require.Error(s.t, roTx.ExecContext(ctx, s.dialect.CallProcedure(db.DoltCheckout, testBranchName)))
+	_ = roTx.Rollback(ctx)
+
 	client := startFilteredMCPServer(s.t, roConfig, toolsets.ToolFilterConfig{ReadOnly: true})
 
 	baseArgs := func(extra ...string) map[string]any {
@@ -187,8 +195,11 @@ func testSelectOnlyUserReadsBranchesWithoutExecute(s *testSuite, testBranchName 
 		{tools.SelectActiveBranchToolName, testBranchName, baseArgs()},
 		{tools.QueryToolName, "tim", baseArgs(tools.QueryCallToolArgumentName, "SELECT * FROM `people`;")},
 		{tools.ShowTablesToolName, "people", baseArgs()},
+		{tools.ShowCreateTableToolName, "people", baseArgs(tools.TableCallToolArgumentName, "people")},
 		{tools.DescribeTableToolName, "first_name", baseArgs(tools.TableCallToolArgumentName, "people")},
 		{tools.ListDoltCommitsToolName, "seed test database", baseArgs()},
+		{tools.ListDoltDiffChangesInWorkingSetToolName, "commit_hash", baseArgs()},
+		{tools.GetDoltMergeStatusToolName, "is_merging", baseArgs()},
 	}
 	for _, tc := range checks {
 		res, err := callTool(ctx, client, tc.name, tc.args)

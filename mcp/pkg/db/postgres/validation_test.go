@@ -33,6 +33,14 @@ func TestPostgresValidateReadQuery_RejectsNonReadStatements(t *testing.T) {
 		`CREATE TABLE t (id int)`,
 		`ALTER TABLE t ADD COLUMN c int`,
 		`DROP TABLE t`,
+		"SELECT dolt_commit('-Am', 'msg')",
+		"SELECT dolt_branch('newbranch')",
+		"SELECT dolt_reset('--hard')",
+		"SELECT 1; SELECT 2",
+		"WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+		"SELECT * INTO new_t FROM t",
+		"EXPLAIN ANALYZE SELECT 1",
+		"EXPLAIN DELETE FROM t",
 	}
 
 	for _, sql := range cases {
@@ -53,6 +61,7 @@ func TestPostgresValidateWriteQuery_AcceptsNonReadStatements(t *testing.T) {
 		`CREATE TABLE t (id int)`,
 		`ALTER TABLE t ADD COLUMN c int`,
 		`DROP TABLE t`,
+		"SELECT dolt_commit('-Am', 'msg')",
 	}
 
 	for _, sql := range cases {

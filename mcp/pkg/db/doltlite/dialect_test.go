@@ -41,7 +41,6 @@ func TestDoltLiteDialectSQLGeneration(t *testing.T) {
 
 	require.Equal(t, `"my""table"`, d.QuoteIdentifier(`my"table`))
 	require.Equal(t, "", d.UseDatabase("anything"))
-	require.Equal(t, "", d.UseDatabaseOnBranch("anything", "main"))
 	require.Contains(t, d.ShowTablesQuery(), "sqlite_schema")
 	require.Contains(t, d.ShowCreateTableQuery("people"), "name = 'people'")
 	require.Contains(t, d.DescribeTableQuery("people"), "pragma_table_info('people')")
@@ -118,9 +117,16 @@ func TestDoltLiteDialectValidateReadQuery(t *testing.T) {
 		"DROP TABLE people;",
 		"",
 		"SELECT dolt_commit('-m', 'sneaky');",
+		"SELECT dolt_commit/*comment*/('-m', 'sneaky');",
+		`SELECT "dolt_commit"('-m', 'sneaky');`,
+		"SELECT `dolt_commit`('-m', 'sneaky');",
+		"SELECT [dolt_commit]('-m', 'sneaky');",
+		"SELECT dolt_clean();",
 		"SELECT dolt_checkout('main');",
 		"SELECT dolt_reset('--hard');",
 		"select DOLT_MERGE('feature');",
+		"WITH cte AS (SELECT 1) INSERT INTO people VALUES (1);",
+		"EXPLAIN DELETE FROM people;",
 		"SELECT 1; DELETE FROM people;",
 		"SELECT 1; SELECT 2;",
 	}

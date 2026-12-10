@@ -18,7 +18,10 @@ type MySQLDialect struct {
 	unsupportedTools map[string]bool
 }
 
-var _ Dialect = &MySQLDialect{}
+var (
+	_ Dialect                = &MySQLDialect{}
+	_ BranchDatabaseSelector = &MySQLDialect{}
+)
 
 func NewMySQLDialect() *MySQLDialect {
 	return &MySQLDialect{}
@@ -88,10 +91,14 @@ func (d *MySQLDialect) QuoteIdentifier(name string) string {
 	return fmt.Sprintf("`%s`", strings.ReplaceAll(name, "`", "``"))
 }
 
+func escapeMySQLStringLiteral(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), "'", "''")
+}
+
 func (d *MySQLDialect) CallProcedure(proc DoltProcedure, args ...string) string {
 	quotedArgs := make([]string, len(args))
 	for i, arg := range args {
-		quotedArgs[i] = fmt.Sprintf("'%s'", EscapeStringLiteral(arg))
+		quotedArgs[i] = fmt.Sprintf("'%s'", escapeMySQLStringLiteral(arg))
 	}
 	return fmt.Sprintf("CALL %s(%s);", string(proc), strings.Join(quotedArgs, ", "))
 }
@@ -120,7 +127,7 @@ func (d *MySQLDialect) DescribeTableQuery(table string) string {
 }
 
 func (d *MySQLDialect) HashOfFunction(ref string) string {
-	return fmt.Sprintf("HASHOF('%s')", strings.ReplaceAll(ref, "'", "''"))
+	return fmt.Sprintf("HASHOF('%s')", escapeMySQLStringLiteral(ref))
 }
 
 func (d *MySQLDialect) ListTableDiffChangesQuery(table, fromExpr, toExpr string) string {
@@ -137,13 +144,24 @@ func (d *MySQLDialect) parseSQLQuery(query string) (sqlparser.Statement, error) 
 }
 
 func (d *MySQLDialect) isReadOnlyStatement(stmt sqlparser.Statement) bool {
-	switch stmt.(type) {
+	switch s := stmt.(type) {
 	case sqlparser.SelectStatement:
+		hasInto := false
+		_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+			if into, ok := node.(*sqlparser.Into); ok && into != nil {
+				hasInto = true
+				return false, nil
+			}
+			return true, nil
+		}, s)
+		return !hasInto
+	case *sqlparser.Show, *sqlparser.OtherRead:
 		return true
-	case *sqlparser.Show:
-		return true
-	case *sqlparser.Explain, *sqlparser.OtherRead:
-		return true
+	case *sqlparser.Explain:
+		if s.Analyze || s.Statement == nil {
+			return false
+		}
+		return d.isReadOnlyStatement(s.Statement)
 	default:
 		return false
 	}

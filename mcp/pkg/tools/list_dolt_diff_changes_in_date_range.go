@@ -93,14 +93,19 @@ func RegisterListDoltDiffChangesInDateRangeTool(server pkg.Server) {
 		}
 
 		defer func() {
-			rerr := CommitTransactionOrRollbackOnError(ctx, tx, err)
-			if rerr != nil {
-				result = mcp.NewToolResultError(rerr.Error())
-			}
+			tx.Rollback(ctx)
 		}()
 
 		var formattedResult string
-		formattedResult, err = tx.QueryContext(ctx, fmt.Sprintf(ListDoltDiffChangesInDateRangeToolSQLQueryFormatString, startDate, endDate), db.ResultFormatMarkdown)
+		formattedResult, err = tx.QueryContext(
+			ctx,
+			fmt.Sprintf(
+				ListDoltDiffChangesInDateRangeToolSQLQueryFormatString,
+				escapeSQLStringLiteral(dialect, startDate),
+				escapeSQLStringLiteral(dialect, endDate),
+			),
+			db.ResultFormatMarkdown,
+		)
 		if err != nil {
 			result = mcp.NewToolResultError(err.Error())
 			return

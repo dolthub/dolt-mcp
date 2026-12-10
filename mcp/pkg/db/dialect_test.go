@@ -41,7 +41,9 @@ func TestMySQLDiffTableIdentifiersAndRefsAreEscaped(t *testing.T) {
 		"SELECT * FROM `dolt_diff_odd``name` WHERE from_commit = 'from' AND to_commit = 'to';",
 		mysql.ListTableDiffChangesQuery("odd`name", "'from'", "'to'"))
 	require.Equal(t, "HASHOF('a''b')", mysql.HashOfFunction("a'b"))
+	require.Equal(t, `HASHOF('a\\''b')`, mysql.HashOfFunction(`a\'b`))
 	require.Equal(t, "CALL DOLT_BRANCH('a''b');", mysql.CallProcedure(DoltBranch, "a'b"))
+	require.Equal(t, `CALL DOLT_BRANCH('a\\''b');`, mysql.CallProcedure(DoltBranch, `a\'b`))
 }
 
 func TestMySQLUseDatabaseOnBranch(t *testing.T) {

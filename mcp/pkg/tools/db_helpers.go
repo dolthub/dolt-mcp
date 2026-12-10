@@ -68,19 +68,21 @@ func NewDatabaseTransactionUsingDatabaseOnBranch(ctx context.Context, config db.
 // to read any branch. Dialects without combined selection fall back to
 // NewDatabaseTransactionUsingDatabaseOnBranch.
 func NewReadOnlyDatabaseTransactionUsingDatabaseOnBranch(ctx context.Context, config db.Config, dialect db.Dialect, database, branch string) (db.DatabaseTransaction, error) {
-	if useStmt := dialect.UseDatabaseOnBranch(database, branch); useStmt != "" {
-		tx, err := db.NewDatabaseTransaction(ctx, config)
-		if err != nil {
-			return nil, err
-		}
+	if selector, ok := dialect.(db.BranchDatabaseSelector); ok {
+		if useStmt := selector.UseDatabaseOnBranch(database, branch); useStmt != "" {
+			tx, err := db.NewDatabaseTransaction(ctx, config)
+			if err != nil {
+				return nil, err
+			}
 
-		err = tx.ExecContext(ctx, useStmt)
-		if err != nil {
-			tx.Rollback(ctx)
-			return nil, err
-		}
+			err = tx.ExecContext(ctx, useStmt)
+			if err != nil {
+				tx.Rollback(ctx)
+				return nil, err
+			}
 
-		return tx, nil
+			return tx, nil
+		}
 	}
 
 	return NewDatabaseTransactionUsingDatabaseOnBranch(ctx, config, dialect, database, branch)
