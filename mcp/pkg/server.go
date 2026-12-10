@@ -9,7 +9,7 @@ const (
 	DoltMCPServerName = "dolt-mcp"
 )
 
-var DoltMCPServerVersion = "0.3.8"
+var DoltMCPServerVersion = "0.4.0"
 
 type Server interface {
 	MCP() *server.MCPServer
