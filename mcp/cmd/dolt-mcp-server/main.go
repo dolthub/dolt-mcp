@@ -60,6 +60,13 @@ const (
 	versionFlag    = "version"
 	jwkClaimsFlag  = "jwk-claims"
 	jwkURLFlag     = "jwk-url"
+	readOnlyFlag   = "read-only"
+	toolsFlag      = "tools"
+)
+
+const (
+	envMCPReadOnly = "MCP_READ_ONLY"
+	envMCPTools    = "MCP_TOOLS"
 )
 
 // Default ports per dialect.
@@ -111,6 +118,8 @@ var (
 	httpCAFile   = flag.String(httpCAFlag, "", "Path to TLS CA certificate file for HTTPS. If provided, all TLS parameters must be provided otherwise it will be ignored.")
 	jwkClaims    = flag.String(jwkClaimsFlag, "", "A comma-separated list of key=value pairs for JWT claims for authentication.")
 	jwkURL       = flag.String(jwkURLFlag, "", "The URL of the JWKS server for JWT authentication.")
+	readOnly     = flag.Bool(readOnlyFlag, false, "If true, registers only read-only tools. Can also be set via MCP_READ_ONLY.")
+	allowedTools = flag.String(toolsFlag, "", "A comma-separated allowlist of tool names to register. Can also be set via MCP_TOOLS.")
 	help         = flag.Bool(helpFlag, false, "If true, prints Dolt MCP server help information.")
 	version      = flag.Bool(versionFlag, false, "If true, prints the Dolt MCP server version.")
 )
@@ -164,6 +173,39 @@ func resolveDialect(set map[string]bool) (db.DialectType, error) {
 		return db.DialectDoltLite, nil
 	}
 	return db.DialectMySQL, nil
+}
+
+func resolveToolFilterConfig(set map[string]bool, lookupEnv func(string) (string, bool)) (toolsets.ToolFilterConfig, error) {
+	var cfg toolsets.ToolFilterConfig
+
+	if set[readOnlyFlag] {
+		cfg.ReadOnly = *readOnly
+	} else if raw, ok := lookupEnv(envMCPReadOnly); ok {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "true":
+			cfg.ReadOnly = true
+		case "false":
+			cfg.ReadOnly = false
+		default:
+			return cfg, fmt.Errorf("invalid value for %s: %q (expected true or false)", envMCPReadOnly, raw)
+		}
+	}
+
+	if set[toolsFlag] {
+		parsed, err := toolsets.ParseToolList(*allowedTools)
+		if err != nil {
+			return cfg, fmt.Errorf("invalid --%s value: %w", toolsFlag, err)
+		}
+		cfg.AllowedTools = parsed
+	} else if raw, ok := lookupEnv(envMCPTools); ok {
+		parsed, err := toolsets.ParseToolList(raw)
+		if err != nil {
+			return cfg, fmt.Errorf("invalid %s value: %w", envMCPTools, err)
+		}
+		cfg.AllowedTools = parsed
+	}
+
+	return cfg, nil
 }
 
 func getTLSConfig(cert, key, ca string) (*tls.Config, error) {
@@ -279,6 +321,21 @@ func main() {
 		logger.Fatal("invalid arguments", zap.Error(err))
 	}
 
+	toolFilterCfg, err := resolveToolFilterConfig(set, os.LookupEnv)
+	if err != nil {
+		logger.Fatal("invalid tool configuration", zap.Error(err))
+	}
+
+	dialect, err := db.NewDialect(dialectType)
+	if err != nil {
+		logger.Fatal("failed to initialize dialect", zap.Error(err))
+	}
+
+	toolSet, err := toolsets.NewPrimitiveToolSetV1(dialect, toolFilterCfg)
+	if err != nil {
+		logger.Fatal("invalid tool configuration", zap.Error(err))
+	}
+
 	// Password may come from the DOLT_PASSWORD environment variable.
 	if passwordVal == "" {
 		passwordVal = os.Getenv("DOLT_PASSWORD")
@@ -317,7 +374,7 @@ func main() {
 			jwkClaimsMap,
 			*jwkURL,
 			tlsConfig,
-			toolsets.WithToolSet(&toolsets.PrimitiveToolSetV1{}))
+			toolsets.WithToolSet(toolSet))
 		if err != nil {
 			logger.Fatal("failed to create Dolt MCP HTTP server", zap.Error(err))
 		}
@@ -327,7 +384,7 @@ func main() {
 		srv, err := pkg.NewMCPStdioServer(
 			logger,
 			config,
-			toolsets.WithToolSet(&toolsets.PrimitiveToolSetV1{}),
+			toolsets.WithToolSet(toolSet),
 		)
 		if err != nil {
 			logger.Fatal("failed to create Dolt MCP stdio server", zap.Error(err))

@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/dolthub/dolt-mcp/mcp/pkg"
 	"github.com/dolthub/dolt-mcp/mcp/pkg/db"
@@ -126,30 +125,27 @@ func RegisterListDoltDiffChangesByTableNameTool(server pkg.Server) {
 
 		var fromValue string
 		if fromCommit != "" {
-			fromValue = quoteSQLStringLiteral(fromCommit)
+			fromValue = quoteSQLStringLiteral(dialect, fromCommit)
 		} else {
 			fromValue = dialect.HashOfFunction(hashOfFromCommit)
 		}
 
 		var toValue string
 		if toCommit != "" {
-			toValue = quoteSQLStringLiteral(toCommit)
+			toValue = quoteSQLStringLiteral(dialect, toCommit)
 		} else {
 			toValue = dialect.HashOfFunction(hashOfToCommit)
 		}
 
 		var tx db.DatabaseTransaction
-		tx, err = NewDatabaseTransactionUsingDatabaseOnBranch(ctx, config, dialect, workingDatabase, workingBranch)
+		tx, err = NewReadOnlyDatabaseTransactionUsingDatabaseOnBranch(ctx, config, dialect, workingDatabase, workingBranch)
 		if err != nil {
 			result = mcp.NewToolResultError(err.Error())
 			return
 		}
 
 		defer func() {
-			rerr := CommitTransactionOrRollbackOnError(ctx, tx, err)
-			if rerr != nil {
-				result = mcp.NewToolResultError(rerr.Error())
-			}
+			tx.Rollback(ctx)
 		}()
 
 		var formattedResult string
@@ -164,6 +160,6 @@ func RegisterListDoltDiffChangesByTableNameTool(server pkg.Server) {
 	})
 }
 
-func quoteSQLStringLiteral(value string) string {
-	return fmt.Sprintf("'%s'", strings.ReplaceAll(value, "'", "''"))
+func quoteSQLStringLiteral(dialect db.Dialect, value string) string {
+	return fmt.Sprintf("'%s'", db.EscapeDialectStringLiteral(dialect, value))
 }

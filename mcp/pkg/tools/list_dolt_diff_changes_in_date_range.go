@@ -86,21 +86,26 @@ func RegisterListDoltDiffChangesInDateRangeTool(server pkg.Server) {
 		config := server.DBConfig()
 
 		var tx db.DatabaseTransaction
-		tx, err = NewDatabaseTransactionUsingDatabaseOnBranch(ctx, config, dialect, workingDatabase, workingBranch)
+		tx, err = NewReadOnlyDatabaseTransactionUsingDatabaseOnBranch(ctx, config, dialect, workingDatabase, workingBranch)
 		if err != nil {
 			result = mcp.NewToolResultError(err.Error())
 			return
 		}
 
 		defer func() {
-			rerr := CommitTransactionOrRollbackOnError(ctx, tx, err)
-			if rerr != nil {
-				result = mcp.NewToolResultError(rerr.Error())
-			}
+			tx.Rollback(ctx)
 		}()
 
 		var formattedResult string
-		formattedResult, err = tx.QueryContext(ctx, fmt.Sprintf(ListDoltDiffChangesInDateRangeToolSQLQueryFormatString, startDate, endDate), db.ResultFormatMarkdown)
+		formattedResult, err = tx.QueryContext(
+			ctx,
+			fmt.Sprintf(
+				ListDoltDiffChangesInDateRangeToolSQLQueryFormatString,
+				db.EscapeDialectStringLiteral(dialect, startDate),
+				db.EscapeDialectStringLiteral(dialect, endDate),
+			),
+			db.ResultFormatMarkdown,
+		)
 		if err != nil {
 			result = mcp.NewToolResultError(err.Error())
 			return

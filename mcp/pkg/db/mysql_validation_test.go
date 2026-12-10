@@ -28,6 +28,12 @@ func TestValidateReadQuery_RejectsNonReadStatements(t *testing.T) {
 		"KILL 123",
 		"INSERT INTO t VALUES (1)",
 		"CREATE TABLE t (id int)",
+		"SELECT 1 INTO OUTFILE '/tmp/out'",
+		"SELECT 1 INTO DUMPFILE '/tmp/out'",
+		"(SELECT 1) UNION (SELECT 2) INTO OUTFILE '/tmp/out'",
+		"SELECT dolt_commit('-Am', 'msg')",
+		"EXPLAIN ANALYZE SELECT 1",
+		"EXPLAIN DELETE FROM t",
 	}
 
 	for _, sql := range cases {

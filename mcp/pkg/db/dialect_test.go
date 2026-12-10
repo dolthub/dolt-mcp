@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,5 +42,25 @@ func TestMySQLDiffTableIdentifiersAndRefsAreEscaped(t *testing.T) {
 		"SELECT * FROM `dolt_diff_odd``name` WHERE from_commit = 'from' AND to_commit = 'to';",
 		mysql.ListTableDiffChangesQuery("odd`name", "'from'", "'to'"))
 	require.Equal(t, "HASHOF('a''b')", mysql.HashOfFunction("a'b"))
+	require.Equal(t, `HASHOF('a\\''b')`, mysql.HashOfFunction(`a\'b`))
 	require.Equal(t, "CALL DOLT_BRANCH('a''b');", mysql.CallProcedure(DoltBranch, "a'b"))
+	require.Equal(t, `CALL DOLT_BRANCH('a\\''b');`, mysql.CallProcedure(DoltBranch, `a\'b`))
+}
+
+func TestMySQLUseDatabaseOnBranch(t *testing.T) {
+	mysqlDialect := NewMySQLDialect()
+	require.Equal(t, "USE `mydb/main`;", mysqlDialect.UseDatabaseOnBranch("mydb", "main"))
+	require.Equal(t, "USE `mydb/feature/sub`;", mysqlDialect.UseDatabaseOnBranch("mydb", "feature/sub"))
+	require.Equal(t, "USE `my``db/br``anch`;", mysqlDialect.UseDatabaseOnBranch("my`db", "br`anch"))
+	require.Equal(t, "", mysqlDialect.UseDatabaseOnBranch("", "main"))
+	require.Equal(t, "", mysqlDialect.UseDatabaseOnBranch("mydb", ""))
+
+	require.True(t, mysqlDialect.IsCheckoutPermissionDenied(&mysql.MySQLError{Number: 1142}))
+	require.True(t, mysqlDialect.IsCheckoutPermissionDenied(&mysql.MySQLError{Number: 1370}))
+	require.False(t, mysqlDialect.IsCheckoutPermissionDenied(&mysql.MySQLError{Number: 1105}))
+	require.False(t, mysqlDialect.IsCheckoutPermissionDenied(errors.New("other")))
+
+	// Wrapped dialects embedding MySQLDialect preserve backslash escaping.
+	type wrappedMySQL struct{ *MySQLDialect }
+	require.Equal(t, `a\\''b`, EscapeDialectStringLiteral(&wrappedMySQL{mysqlDialect}, `a\'b`))
 }

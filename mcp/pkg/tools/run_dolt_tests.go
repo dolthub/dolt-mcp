@@ -66,7 +66,7 @@ func RegisterRunDoltTestsTool(server pkg.Server) {
 		dialect := server.Dialect()
 		config := server.DBConfig()
 		var tx db.DatabaseTransaction
-		tx, err = NewDatabaseTransactionUsingDatabaseOnBranch(ctx, config, dialect, workingDatabase, workingBranch)
+		tx, err = NewReadOnlyDatabaseTransactionUsingDatabaseOnBranch(ctx, config, dialect, workingDatabase, workingBranch)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
@@ -77,8 +77,8 @@ func RegisterRunDoltTestsTool(server pkg.Server) {
 		if target == "" || target == "*" {
 			query = "SELECT * FROM dolt_test_run()"
 		} else {
-			// Arguments to dolt_test_run are string literals; escape any single quotes
-			query = fmt.Sprintf("SELECT * FROM dolt_test_run('%s')", singleQuoteEscape(target))
+			// Arguments to dolt_test_run are string literals; escape quotes and MySQL backslashes.
+			query = fmt.Sprintf("SELECT * FROM dolt_test_run('%s')", db.EscapeDialectStringLiteral(dialect, target))
 		}
 
 		var formatted string

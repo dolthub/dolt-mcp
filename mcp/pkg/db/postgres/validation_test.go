@@ -13,6 +13,8 @@ func TestPostgresValidateReadQuery_AcceptsReadStatements(t *testing.T) {
 		"SELECT 1 UNION SELECT 2",
 		"SELECT * FROM foo",
 		"SELECT dolt_version()",
+		"SELECT * FROM dolt_log()",
+		"SELECT * FROM dolt_diff_people('HEAD~1', 'HEAD')",
 	}
 
 	for _, sql := range cases {
@@ -33,6 +35,18 @@ func TestPostgresValidateReadQuery_RejectsNonReadStatements(t *testing.T) {
 		`CREATE TABLE t (id int)`,
 		`ALTER TABLE t ADD COLUMN c int`,
 		`DROP TABLE t`,
+		"SELECT dolt_commit('-Am', 'msg')",
+		"SELECT public.dolt_branch('-D', 'feat')",
+		"SELECT * FROM dolt_commit('-Am', 'msg')",
+		"SELECT dolt_reset('--hard')",
+		"SELECT dolt_checkout('-b', 'newbranch')",
+		"SELECT 1; DROP TABLE t",
+		"WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+		"SELECT * INTO new_t FROM t",
+		"EXPLAIN ANALYZE SELECT 1",
+		"EXPLAIN ANALYZE DELETE FROM t",
+		"EXPLAIN SELECT dolt_commit('-Am', 'msg')",
+		"EXPLAIN DELETE FROM t",
 	}
 
 	for _, sql := range cases {
@@ -53,6 +67,7 @@ func TestPostgresValidateWriteQuery_AcceptsNonReadStatements(t *testing.T) {
 		`CREATE TABLE t (id int)`,
 		`ALTER TABLE t ADD COLUMN c int`,
 		`DROP TABLE t`,
+		"SELECT dolt_commit('-Am', 'msg')",
 	}
 
 	for _, sql := range cases {

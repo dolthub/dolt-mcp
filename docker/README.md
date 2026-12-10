@@ -73,6 +73,8 @@ The DoltLite image defaults to `MCP_DIALECT=doltlite`, `DOLT_DB_FILE=/data/doltl
 - `MCP_DIALECT` - SQL dialect: `dolt` (MySQL-compatible), `doltgres` (PostgreSQL-compatible), or `doltlite` (embedded, requires the `-doltlite` image variant). Default: `dolt` (`doltlite` in the `-doltlite` images)
 - `MCP_MODE` - Server mode: `http` or `stdio` (default: stdio)
 - `MCP_PORT` - HTTP server port (default: 8080, HTTP mode only)
+- `MCP_READ_ONLY` - Set to `true` to register only read-only tools
+- `MCP_TOOLS` - Comma-separated allowlist of tools to register (fails closed if empty or if any tool is unknown, unsupported by the active dialect, or outside the read-only set when `MCP_READ_ONLY=true`)
 
 ### DoltLite Only
 - `DOLT_DB_FILE` - Path to the DoltLite database file inside the container (required with `doltlite`; default in the `-doltlite` images: `/data/doltlite.db`). The file is created if it does not exist.
