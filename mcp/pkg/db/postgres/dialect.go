@@ -173,7 +173,7 @@ func pgContainsUnsafeReadNode(msg protoreflect.Message) bool {
 
 	unsafe := false
 	msg.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
-		if fd.Kind() != protoreflect.MessageKind {
+		if fd.IsMap() || fd.Kind() != protoreflect.MessageKind {
 			return true
 		}
 		if fd.IsList() {

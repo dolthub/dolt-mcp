@@ -280,7 +280,7 @@ func liteScanTokens(query string) []liteToken {
 			next = query[i+1]
 		}
 		switch {
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v':
 			i++
 		case c == '-' && next == '-':
 			i += 2

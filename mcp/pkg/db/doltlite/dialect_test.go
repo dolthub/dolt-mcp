@@ -118,6 +118,7 @@ func TestDoltLiteDialectValidateReadQuery(t *testing.T) {
 		"",
 		"SELECT dolt_commit('-m', 'sneaky');",
 		"SELECT dolt_commit/*comment*/('-m', 'sneaky');",
+		"SELECT dolt_commit\f('-m', 'sneaky');",
 		`SELECT "dolt_commit"('-m', 'sneaky');`,
 		"SELECT `dolt_commit`('-m', 'sneaky');",
 		"SELECT [dolt_commit]('-m', 'sneaky');",
